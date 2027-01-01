@@ -1,10 +1,11 @@
 import {
   bestGemLevel, classWeapons, collection, contributions, createCatalog, gearGroup, gemInfo, gemRequirement, netByName, ownership, parseCopiedItem, parseStash, replay, sessions, suits, tabLayout,
-} from './model.mjs?v=0.5.44';
+} from './model.mjs?v=0.5.45';
 
 const $ = id => document.getElementById(id);
 const DATA_POLL = 60_000;
 const MARKET_POLL = 30 * 60_000;
+const IDLE = 60_000;
 const VISIT_GAP = 30 * 60_000;
 const memberColors = ['#338ced', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#0aac23', '#9887ef', '#eb6263'];
 
@@ -1538,10 +1539,13 @@ let missed = 0;
 let drawLatest = null;
 function countMissed(number) {
   missed = number;
+  // Kept for this browser tab, so a refresh of the page doesn't lose it.
+  try { sessionStorage.setItem(`${keyName}missed`, missed); } catch { /* Storage is unavailable. */ }
   $('clock').replaceChildren(icon('history'), missed ? h('span', { class: 'missed' }, String(missed)) : '');
   $('clock').setAttribute('aria-label', `Recent activity${missed ? `, ${missed} missed` : ''}`);
 }
-countMissed(0);
+try { missed = Number(sessionStorage.getItem(`${keyName}missed`)); } catch { /* Storage is unavailable. */ }
+countMissed(missed);
 $('clock').addEventListener('click', () => {
   hideTip();
   countMissed(0);
@@ -1600,8 +1604,31 @@ $('forget').addEventListener('click', () => {
   location.reload();
 });
 addEventListener('hashchange', route);
-document.addEventListener('visibilitychange', () => void refresh());
-setInterval(() => void refresh(), DATA_POLL);
+
+// Moves an open page to a new release of the site. It waits until nobody is in
+// the middle of something: nothing is open, and the page is idle or out of sight.
+const release = new URL(import.meta.url).searchParams.get('v') ?? '';
+let outdated = false;
+let touched = Date.now();
+for (const type of ['pointerdown', 'pointermove', 'keydown', 'wheel', 'scroll']) addEventListener(type, () => { touched = Date.now(); }, { capture: true, passive: true });
+async function updateSite() {
+  if (!app.key) return;
+  if (!outdated && !document.hidden) {
+    try {
+      const page = await (await fetch(location.pathname, { cache: 'no-cache' })).text();
+      const latest = /app\.mjs\?v=([\d.]+)/.exec(page)?.[1] ?? '';
+      outdated = latest.localeCompare(release, 'en', { numeric: true }) > 0;
+    } catch {
+      // Offline, so try again at the next poll.
+    }
+  }
+  const busy = document.querySelector('dialog[open], .period.open, #toasts .note');
+  if (outdated && !busy && (document.hidden || Date.now() - touched > IDLE)) location.reload();
+}
+
+const poll = () => { void refresh(); void updateSite(); };
+document.addEventListener('visibilitychange', poll);
+setInterval(poll, DATA_POLL);
 
 const startKey = hash().get('key') || store.get('key');
 if (startKey) void load(startKey);
