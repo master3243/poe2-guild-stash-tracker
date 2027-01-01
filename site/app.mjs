@@ -1,6 +1,6 @@
 import {
   bestGemLevel, classWeapons, collection, contributions, createCatalog, gearGroup, gemInfo, gemRequirement, netByName, ownership, parseCopiedItem, parseStash, replay, sessions, suits, tabLayout,
-} from './model.mjs?v=0.5.26';
+} from './model.mjs?v=0.5.27';
 
 const $ = id => document.getElementById(id);
 const DATA_POLL = 60_000;
@@ -411,7 +411,6 @@ const percent = value => `${Math.max(0, Math.min(100, value * 100)).toFixed(1)}%
 function overview() {
   const { catalog, slots, events } = app;
   const priced = catalog.exalted !== null;
-  const arrivals = sessions(events.filter(event => event.who !== me && fresh(event.time)));
   const groups = new Map();
   for (const slot of slots) {
     const { group } = catalog.item(slot.name);
@@ -446,9 +445,8 @@ function overview() {
     h('div', { class: 'columns' },
       h('div', { class: 'stackup' },
         h('section', { class: 'panel' },
-          h('div', { class: 'head' }, h('h2', null, arrivals.length ? 'Since your last visit' : 'Latest at the stash'), h('a', { href: link({ view: 'activity' }) }, 'All activity')),
-          app.since !== null && !arrivals.length && h('p', { class: 'quiet' }, 'Nothing new from the others since your last visit.'),
-          (arrivals.length ? arrivals : app.sessions).slice(0, 5).map(session => haul(session, { max: 10 }))),
+          h('div', { class: 'head' }, h('h2', null, 'Recent activity'), h('a', { href: link({ view: 'activity' }) }, 'All activity')),
+          app.sessions.slice(0, 5).map(session => haul(session, { max: 10 }))),
         top.length > 0 && h('section', { class: 'panel' },
           h('div', { class: 'head' }, h('h2', null, 'Most valuable right now'), h('p', { class: 'quiet' }, 'Price change is over 7 days')),
           h('table', { class: 'rows' },
