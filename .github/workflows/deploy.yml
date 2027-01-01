@@ -1,0 +1,42 @@
+name: Publish guild stash dashboard
+
+on:
+  workflow_dispatch:
+    inputs:
+      asset_sha256:
+        description: SHA-256 of the encrypted Release asset
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: guild-stash-pages
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/configure-pages@v5
+      - name: Download and verify encrypted data
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED: ${{ inputs.asset_sha256 }}
+        shell: bash
+        run: |
+          [[ "$EXPECTED" =~ ^[0-9a-f]{64}$ ]]
+          gh release download stash-data --pattern stash.csv.gz.enc --dir site
+          echo "$EXPECTED  site/stash.csv.gz.enc" | sha256sum --check
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - uses: actions/deploy-pages@v4
+        id: deployment

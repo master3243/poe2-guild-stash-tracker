@@ -4,6 +4,7 @@ import json
 import msvcrt
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 from datetime import datetime, timezone
@@ -150,7 +151,7 @@ def save_archive(config_path, raw_directory, csv_path, config, entries, new_entr
             raise
 
 
-def sync(root):
+def sync(root, *, publish=False):
     output = root / "exported"
     raw_directory = output / "raw"
     raw_directory.mkdir(parents=True, exist_ok=True)
@@ -179,12 +180,17 @@ def sync(root):
         save_archive(config_path, raw_directory, csv_path, config, entries, new_entries)
         load_archive(config_path, raw_directory)
         print(f"Saved {len(new_entries):,} new movements. CSV contains {len(entries) + len(new_entries):,} rows.")
-        print(csv_path)
+        print(csv_path, flush=True)
+        if publish:
+            try:
+                subprocess.run(["node", str(root / "src-exporter" / "publish.mjs")], check=True)
+            except subprocess.CalledProcessError:
+                raise ExportError("Local export saved. Publishing did not complete.") from None
 
 
 def main():
     try:
-        sync(ROOT)
+        sync(ROOT, publish="--publish" in sys.argv[1:])
     except SanityError as error:
         print(f"SANITY CHECK FAILED: {error}", file=sys.stderr)
         print("Fix the issue, or delete exported/raw/ and rerun to fetch the last year.", file=sys.stderr)
