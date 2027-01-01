@@ -1,6 +1,6 @@
 import {
   bestGemLevel, collection, contributions, createCatalog, gemInfo, gemRequirement, netByName, ownership, parseCopiedItem, parseStash, replay, sessions, tabLayout,
-} from './model.mjs?v=0.5.21';
+} from './model.mjs?v=0.5.22';
 
 const $ = id => document.getElementById(id);
 const DATA_POLL = 60_000;
@@ -880,8 +880,15 @@ function contributionRows() {
 // "under 0.1" would be misleading when nothing moved at all.
 const worth = value => (value ? money(value) : '0');
 const net = value => h('span', { class: value > 0 ? 'up' : value < 0 ? 'down' : 'quiet' }, value ? money(value, true) : '0');
-const flow = (label, part, value, color) => h('div', { class: 'flow' }, h('span', null, label),
-  h('i', { vars: { '--part': percent(part), '--fill': color } }), h('span', { class: 'num' }, worth(value)));
+// Two bars for a member. A full bar is everything the whole guild put in, or took out.
+function flows(row, rows, takenLabel) {
+  const bar = (label, side, what, color) => {
+    const part = row[side] / (rows.reduce((sum, other) => sum + other[side], 0) || 1);
+    return h('div', { class: 'flow', title: `${share(part)} of everything the guild ${what}` }, h('span', null, label),
+      h('i', { vars: { '--part': percent(part), '--fill': color } }), h('span', { class: 'num' }, worth(row[side])));
+  };
+  return [bar('Put in', 'in', 'put in', 'var(--up)'), bar(takenLabel, 'out', 'took out', 'var(--down)')];
+}
 
 // A stack of 10 counts as 10 items.
 const pieceCount = items => [...items.values()].reduce((sum, delta) => sum + Math.abs(delta), 0);
@@ -941,7 +948,6 @@ function honours() {
   const place = index => ['Top contributor', '2nd', '3rd'][index] ?? `${index + 1}th`;
   const fill = () => {
     const rows = contributionRows();
-    const most = Math.max(...rows.flatMap(row => [row.in, row.out]), 1e-9);
     results.replaceChildren(rows.length ? h('div', { class: 'banners' }, rows.slice(0, 8).map((row, index) => {
       const member = members.find(item => item.who === row.who);
       const best = [...row.added.keys()].sort((a, b) => catalog.value(b, row.added.get(b)) - catalog.value(a, row.added.get(a))).slice(0, 3);
@@ -951,7 +957,7 @@ function honours() {
         priced && [
           h('p', { class: 'place' }, index || row.in > row.out ? place(index) : ''),
           h('p', { class: 'net' }, net(row.in - row.out)),
-          flow('Put in', row.in / most, row.in, 'var(--up)'), flow('Taken', row.out / most, row.out, 'var(--down)'),
+          flows(row, rows, 'Taken'),
         ],
         best.length > 0 && h('div', { class: 'gifts' }, h('p', { class: 'quiet' }, best.length > 1 ? 'Best gifts' : 'Best gift'),
           h('div', { class: 'cells' }, best.map(name => cell(name, { qty: row.added.get(name), change: true })))),
@@ -984,7 +990,6 @@ function contributionsView() {
   const fill = () => {
     const rows = contributionRows();
     const sum = side => rows.reduce((total, row) => total + row[side], 0);
-    const most = Math.max(...rows.flatMap(row => [row.in, row.out]), 1e-9);
     totals.replaceChildren(
       h('div', null, h('dt', null, 'Put in'), h('dd', null, worth(sum('in')))),
       h('div', null, h('dt', null, 'Taken out'), h('dd', null, worth(sum('out')))),
@@ -992,7 +997,7 @@ function contributionsView() {
     results.replaceChildren(...rows.map(row => h('section', { class: 'panel member' },
       h('div', { class: 'head' }, h('h3', null, person(row.who)),
         h('p', null, h('span', { class: 'num' }, net(row.in - row.out)), h('span', { class: 'quiet' }, ` over ${plural(row.visits, 'visit')}`))),
-      flow('Put in', row.in / most, row.in, 'var(--up)'), flow('Taken out', row.out / most, row.out, 'var(--down)'), pieces(row), breakdownButton(row, ui.money),
+      flows(row, rows, 'Taken out'), pieces(row), breakdownButton(row, ui.money),
       list('Items put in', row.added), list('Items taken out', row.taken))),
     rows.length ? '' : h('section', { class: 'panel' }, 'Nothing like that moved in this period.'));
   };
