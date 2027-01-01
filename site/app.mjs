@@ -1,6 +1,6 @@
 import {
   bestGemLevel, collection, contributions, createCatalog, gemInfo, gemRequirement, netByName, parseCopiedItem, parseStash, replay, sessions, tabLayout, worthSeries,
-} from './model.mjs?v=0.5.17-motto';
+} from './model.mjs?v=0.5.18';
 
 const $ = id => document.getElementById(id);
 const DATA_POLL = 60_000;
@@ -373,6 +373,10 @@ function overview() {
   const top = [...stacks].map(([name, qty]) => ({ name, qty, item: catalog.item(name), worth: catalog.value(name, qty) })).filter(row => row.worth).sort((a, b) => b.worth - a.worth).slice(0, 10);
   const owned = app.collection.filter(entry => entry.held.length);
   const easy = app.collection.filter(entry => !entry.held.length && entry.price).sort((a, b) => a.price - b.price).slice(0, 8);
+  const price = slot => catalog.item(slot.name).price ?? 0;
+  // One copy of each unique the guild has, best first.
+  const pick = order => owned.map(entry => [...entry.held].sort(order)[0]).sort(order).slice(0, 8);
+  const row = (label, names) => names.length > 0 && [h('p', { class: 'quiet' }, label), h('div', { class: 'cells one-row' }, names.map(name => cell(name)))];
   const grown = app.since === null ? 0 : app.worth - (app.series.findLast(point => point.time <= app.since)?.worth ?? app.worth);
 
   return h('div', { class: 'view' },
@@ -408,7 +412,9 @@ function overview() {
           app.collection.length ? [
             h('p', null, h('span', { class: 'num' }, `${owned.length} of ${app.collection.length}`), ' found'),
             h('div', { class: 'progress' }, h('i', { vars: { '--part': percent(owned.length / app.collection.length) } })),
-            easy.length > 0 && [h('p', { class: 'quiet' }, 'Cheapest ones still missing'), h('div', { class: 'cells' }, easy.map(entry => cell(entry.full)))],
+            row('Most recent', pick((a, b) => b.since - a.since).map(slot => slot.name)),
+            row('Most expensive', pick((a, b) => price(b) - price(a)).map(slot => slot.name)),
+            row('Cheapest missing', easy.map(entry => entry.full)),
           ] : h('p', { class: 'quiet' }, 'The unique list could not be loaded.')),
         watchPanel(),
         wealth.length > 0 && h('section', { class: 'panel' },

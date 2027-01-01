@@ -109,6 +109,8 @@ main { flex: 1; padding-bottom: 3rem; }
 .cell.fresh { box-shadow: 0 0 0 1px var(--gold), 0 0 14px #d9b36c80; }
 .cell.dim { opacity: 0.16; }
 .cells { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+/* Always a single row. The pictures shrink when there is little room. */
+.cells.one-row { display: grid; grid-template-columns: repeat(8, minmax(0, 3.1rem)); } .one-row .cell { width: 100%; } .one-row:not(:last-child) { margin-bottom: 0.7rem; }
 .name-unique { color: var(--unique); } .name-rare { color: var(--rare); } .name-magic { color: var(--magic); }
 .name-gem { color: var(--gem); } .name-currency { color: var(--currency); } .name-normal { color: var(--normal); }
 
