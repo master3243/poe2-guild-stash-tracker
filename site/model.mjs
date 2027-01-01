@@ -164,10 +164,15 @@ const gemLevels = [0, 1, 3, 6, 10, 14, 18, 22, 26, 31, 36, 41, 46, 52, 58, 64, 6
 export const gemRequirement = level => gemLevels[level] ?? 90;
 export const bestGemLevel = character => gemLevels.findLastIndex(level => level <= character);
 
+// Tab names are up to the guild, so what is inside decides. Only the game's
+// unique tab keeps several items under one slot number, which still gives it
+// away when many of its uniques are missing from the price list.
 export function tabLayout(items, rarity) {
   const share = test => items.filter(test).length / (items.length || 1);
   if (share(item => gemInfo(item.name)) > 0.8) return 'gems';
   if (share(item => rarity(item.name) === 'unique') > 0.8) return 'uniques';
+  const shared = new Set(items.map(item => `${item.x},${item.y}`)).size < items.length;
+  if (shared && share(item => ['unique', 'rare', 'magic'].includes(rarity(item.name))) > 0.8) return 'uniques';
   const width = Math.max(...items.map(item => item.x));
   const height = Math.max(...items.map(item => item.y));
   if (height > 0 && width < 24 && height < 24) return width < 12 && height < 12 ? 'grid12' : 'grid24';
@@ -181,7 +186,7 @@ const groups = {
 };
 const gearClasses = /^(Body Armour|Helmet|Gloves|Boots|TowerShield|CrestShield|Buckler|Targe|Focus|Quiver|Ring|Amulet|Belt|Talisman|Crossbow|Bow|Spear|Flail|Claw|Dagger|Wand|Staff|Warstaff|Sceptre|Jewel|TrapTool|.*(Sword|Axe|Mace)|.*Flask|Relic|TowerAugmentation)$/;
 const classNames = {
-  TowerShield: 'Tower shield', CrestShield: 'Crest shield', Warstaff: 'Quarterstaff', StackableCurrency: 'Currency', SoulCore: 'Socketable',
+  TowerShield: 'Tower Shield', CrestShield: 'Crest Shield', TrapTool: 'Trap', Warstaff: 'Quarterstaff', StackableCurrency: 'Currency', SoulCore: 'Socketable',
   MapFragment: 'Fragment', UltimatumKey: 'Trial key', ItemisedSanctum: 'Trial key', UtilityFlask: 'Charm', LifeFlask: 'Life flask',
   ManaFlask: 'Mana flask', TowerAugmentation: 'Tablet', Map: 'Waystone',
 };

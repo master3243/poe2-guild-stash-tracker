@@ -193,6 +193,10 @@ test('tab layouts and gem levels', () => {
   assert.equal(tabLayout([at(13, 2, 'Divine Orb')], rarity), 'grid24');
   assert.equal(tabLayout([at(83, 1, 'Uncut Skill Gem (Level 3)')], rarity), 'gems');
   assert.equal(tabLayout([at(0, 0, 'Dusk Old Boots')], rarity), 'uniques');
+  // Uniques missing from the price list look rare; sharing a slot tells them apart.
+  const unlisted = name => (name === 'Dusk Old Boots' ? 'unique' : 'rare');
+  assert.equal(tabLayout([at(3, 0, 'Dusk Old Boots'), at(3, 0, 'Unheard Of Ring')], unlisted), 'uniques');
+  assert.equal(tabLayout([at(3, 0, 'Dusk Old Boots'), at(4, 1, 'Unheard Of Ring')], unlisted), 'grid12');
   assert.equal(bestGemLevel(46), 12);
   assert.equal(bestGemLevel(1), 1);
 });

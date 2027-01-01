@@ -248,7 +248,7 @@ dialog .body li { display: flex; justify-content: space-between; gap: 1rem; padd
 .shelf h3 span { color: var(--dim); font-family: 'Alegreya Sans', sans-serif; font-size: 1rem; }
 .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(6.6rem, 1fr)); gap: 0.5rem; }
 .tile { display: flex; flex-direction: column; align-items: center; gap: 0.25rem; text-align: center; line-height: 1.15; font-size: 0.97rem; }
-.gear-group { margin-top: 1.4rem; } .gear-group .head { padding-bottom: 0.4rem; border-bottom: 1px solid var(--line); } .gear-group h3 { color: var(--gold); font-size: 1.35rem; }
+.gear-group { margin-top: 1.4rem; } .gear-group .head { padding-bottom: 0.4rem; border-bottom: 1px solid var(--line); } .gear-group > .head h3 { color: var(--gold); font-size: 1.35rem; } .gear-group .shelves { margin-top: 0.8rem; }
 .tile .cell { width: 4rem; }
 .tile.tall .cell { width: 100%; aspect-ratio: 4 / 5; }
 .tile.tall .cell img { inset: 0.5rem; width: calc(100% - 1rem); height: calc(100% - 1rem); }

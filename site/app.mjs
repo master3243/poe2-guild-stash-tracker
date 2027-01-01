@@ -1,6 +1,6 @@
 import {
   bestGemLevel, classWeapons, collection, contributions, createCatalog, gearGroup, gemInfo, gemRequirement, netByName, ownership, parseCopiedItem, parseStash, replay, sessions, suits, tabLayout,
-} from './model.mjs?v=0.5.25';
+} from './model.mjs?v=0.5.26';
 
 const $ = id => document.getElementById(id);
 const DATA_POLL = 60_000;
@@ -151,7 +151,7 @@ async function copy(text, message) {
 
 const app = { key: null, digest: null, market: null, catalog: createCatalog(null), log: [], events: [], slots: [], since: null, guildMotto: '' };
 const ui = {
-  tab: null, stashFilter: '', show: 'missing', kind: '', role: store.get('class') ?? '', sort: 'price', limit: 60, level: Number(store.get('level')) || 30,
+  tab: null, stashFilter: '', show: 'missing', kind: '', role: store.get('class') ?? '', sort: 'price', limit: 60, stashKind: '', stashSort: 'dear', level: Number(store.get('level')) || 30,
   who: '', where: '', direction: '', feedFilter: '', feedLimit: 20, period: 'all', from: '', to: '', money: '',
 };
 const watched = new Set(store.json('watch', []));
@@ -649,25 +649,32 @@ const matcher = query => {
   };
 };
 
+const gearGroups = ['Weapons', 'Armour', 'Everything else'];
+const classPicker = change => select('Class', ui.role, [['', 'Any class'], ...Object.keys(classWeapons).map(name => [name, name])],
+  value => { ui.role = value; store.set('class', value); change(); });
+const gearSection = (group, note, ...body) => h('section', { class: 'gear-group' },
+  h('div', { class: 'head' }, h('h3', null, group === 'Weapons' ? `${ui.role} weapons` : group), h('p', { class: 'quiet' }, note)), body);
+
 function stash() {
   const tab = app.tabs.find(item => item.name === ui.tab) ?? app.tabs[0];
   if (!tab) return h('section', { class: 'panel' }, 'The stash is empty.');
   const body = h('div');
   const tabs = h('div', { class: 'stash-tabs', role: 'tablist', 'aria-label': 'Stash tabs' });
+  const draw = () => body.replaceChildren(tabContents(tab, matcher(ui.stashFilter), draw));
   const fill = () => {
     const matches = matcher(ui.stashFilter);
     tabs.replaceChildren(...app.tabs.map(item => {
       const hits = item.items.filter(slot => matches(slot.name)).length;
       return h('button', { type: 'button', role: 'tab', 'aria-selected': String(item === tab), onclick: () => go({ view: 'stash', tab: item.name }) }, item.name, ui.stashFilter.trim() && ` (${hits})`);
     }));
-    body.replaceChildren(tabContents(tab, matches));
+    draw();
   };
   const search = h('input', { id: 'stash-filter', type: 'search', value: ui.stashFilter, placeholder: 'Highlight: a name, boots, cold resistance…', 'aria-label': 'Highlight items in the stash', oninput: event => { ui.stashFilter = event.target.value; fill(); } });
   fill();
   return h('section', { class: 'panel' }, h('div', { class: 'filters' }, search, h('p', { class: 'quiet' }, 'Also searches the modifiers on uniques')), tabs, h('div', { class: 'well' }, body));
 }
 
-function tabContents(tab, matches) {
+function tabContents(tab, matches, refresh) {
   const { catalog } = app;
   const worth = tab.items.reduce((sum, slot) => sum + catalog.value(slot.name, slot.qty), 0);
   const last = app.events.findLast(event => event.tab === tab.name);
@@ -684,21 +691,53 @@ function tabContents(tab, matches) {
     }));
     return h('div', null, summary, h('div', { class: 'tab-body' }, h('div', { class: 'scroll' }, grid), stockList(tab.items, matches)));
   }
+  if (tab.layout === 'uniques') return h('div', null, summary, uniqueShelves(tab, slotCell, refresh));
   const gems = tab.layout === 'gems';
   const shelves = new Map();
   for (const slot of tab.items) {
     if (gems && gemInfo(slot.name)) continue;
     const item = catalog.item(slot.name);
-    const shelf = tab.layout === 'uniques' ? item.kind : item.group;
-    shelves.set(shelf, [...shelves.get(shelf) ?? [], slot]);
+    shelves.set(item.group, [...shelves.get(item.group) ?? [], slot]);
   }
   const total = list => list.reduce((sum, slot) => sum + catalog.value(slot.name, slot.qty), 0);
   return h('div', null, summary, gems && gemShelves(tab.items, name => !matches(name)), h('div', { class: 'shelves' }, [...shelves].sort((a, b) => total(b[1]) - total(a[1])).map(([shelf, list]) => h('div', { class: 'shelf' },
     h('h3', null, shelf, h('span', null, total(list) ? money(total(list)) : '')),
     h('div', { class: 'tiles' }, list.sort((a, b) => a.x - b.x).map(slot => {
       const item = catalog.item(slot.name);
-      return h('div', { class: `tile${tab.layout === 'uniques' ? ' tall' : ''}` }, slotCell(slot), h('span', { class: `name-${item.rarity}`, 'data-item': slot.name }, item.title), item.price !== null && h('small', null, money(item.price * slot.qty)));
+      return h('div', { class: 'tile' }, slotCell(slot), h('span', { class: `name-${item.rarity}`, 'data-item': slot.name }, item.title), item.price !== null && h('small', null, money(item.price * slot.qty)));
     }))))));
+}
+
+// The unique tab: the same class, type and order choices as the unique collection.
+function uniqueShelves(tab, slotCell, refresh) {
+  const { catalog } = app;
+  const all = tab.items.map(slot => ({ slot, item: catalog.item(slot.name) }));
+  const suited = all.filter(({ item }) => suits(ui.role, item.kind));
+  const kinds = [...new Set(suited.map(({ item }) => item.kind))].sort();
+  if (!kinds.includes(ui.stashKind)) ui.stashKind = '';
+  const value = ({ slot, item }) => (item.price ?? 0) * slot.qty;
+  const sorts = { dear: (a, b) => value(b) - value(a), price: (a, b) => (a.item.price ?? Infinity) - (b.item.price ?? Infinity) || 0, level: (a, b) => a.item.level - b.item.level, name: (a, b) => a.item.title.localeCompare(b.item.title), newest: (a, b) => b.slot.since - a.slot.since };
+  const list = suited.filter(({ item }) => !ui.stashKind || item.kind === ui.stashKind).sort(sorts[ui.stashSort]);
+  const hidden = all.length - suited.length;
+  const total = part => part.reduce((sum, entry) => sum + value(entry), 0);
+  const tile = ({ slot, item }) => h('div', { class: 'tile tall' }, slotCell(slot), h('span', { class: `name-${item.rarity}`, 'data-item': slot.name }, item.title),
+    item.price !== null && h('small', null, money(item.price * slot.qty)));
+  // Shelves follow the chosen order too: by total worth, or the one with the first item leads.
+  const shelves = part => h('div', { class: 'shelves' }, [...Map.groupBy(part, ({ item }) => item.kind)].sort((a, b) => (ui.stashSort === 'dear' ? total(b[1]) - total(a[1]) : 0)).map(([kind, shelf]) => {
+    return h('div', { class: 'shelf' }, h('h3', null, kind, h('span', null, total(shelf) ? money(total(shelf)) : '')), h('div', { class: 'tiles' }, shelf.map(tile)));
+  }));
+  return [
+    h('div', { class: 'filters' },
+      classPicker(refresh),
+      select('Type', ui.stashKind, [['', 'All types'], ...kinds.map(kind => [kind, `${kind} (${all.filter(({ item }) => item.kind === kind).length})`])], kind => { ui.stashKind = kind; refresh(); }),
+      select('Sort by', ui.stashSort, [['dear', 'Most valuable'], ['price', 'Cheapest'], ['level', 'Level'], ['name', 'Name'], ['newest', 'Newest']], order => { ui.stashSort = order; refresh(); }),
+      hidden > 0 && h('p', { class: 'quiet' }, `${plural(hidden, 'weapon')} for other classes hidden`)),
+    classWeapons[ui.role] ? gearGroups.map(group => {
+      const part = list.filter(({ item }) => gearGroup(item.kind) === group);
+      return part.length > 0 && gearSection(group, [plural(part.length, 'unique'), total(part) > 0 && [', worth ', money(total(part))]], shelves(part));
+    }) : shelves(list),
+    !list.length && h('p', null, 'Nothing here.'),
+  ];
 }
 
 function stockList(items, matches) {
@@ -739,9 +778,8 @@ function uniques() {
   const sorts = { price: (a, b) => a.price - b.price, dear: (a, b) => b.price - a.price, level: (a, b) => a.level - b.level, name: (a, b) => a.name.localeCompare(b.name), newest: (a, b) => (b.held[0]?.since ?? 0) - (a.held[0]?.since ?? 0) };
   const scope = suited.filter(entry => !ui.kind || entry.kind === ui.kind);
   const list = scope.filter(entry => ui.show === 'all' || (ui.show === 'owned') === Boolean(entry.held.length)).sort(sorts[ui.sort]);
-  const groups = ['Weapons', 'Armour', 'Everything else'];
   // With a class chosen its weapons come first, then the armour.
-  if (classWeapons[ui.role]) list.sort((a, b) => groups.indexOf(gearGroup(a.kind)) - groups.indexOf(gearGroup(b.kind)));
+  if (classWeapons[ui.role]) list.sort((a, b) => gearGroups.indexOf(gearGroup(a.kind)) - gearGroups.indexOf(gearGroup(b.kind)));
   const shown = list.slice(0, ui.limit);
   const tile = entry => h('div', { class: `tile tall${entry.held.length ? '' : ' missing'}` },
     cell(entry.held[0]?.name ?? entry.full, { qty: entry.held.length, isNew: entry.held.some(slot => fresh(slot.since)) }),
@@ -750,9 +788,7 @@ function uniques() {
   const section = group => {
     const part = shown.filter(entry => gearGroup(entry.kind) === group);
     const whole = scope.filter(entry => gearGroup(entry.kind) === group);
-    return part.length > 0 && h('section', { class: 'gear-group' },
-      h('div', { class: 'head' }, h('h3', null, group === 'Weapons' ? `${ui.role} weapons` : group), h('p', { class: 'quiet' }, `${whole.filter(entry => entry.held.length).length} of ${whole.length} found`)),
-      h('div', { class: 'tiles' }, part.map(tile)));
+    return part.length > 0 && gearSection(group, `${whole.filter(entry => entry.held.length).length} of ${whole.length} found`, h('div', { class: 'tiles' }, part.map(tile)));
   };
   const set = (name, value) => { ui[name] = value; ui.limit = 60; render(); };
   const missingCost = scope.filter(entry => !entry.held.length).reduce((sum, entry) => sum + entry.price, 0);
@@ -761,7 +797,7 @@ function uniques() {
     h('div', { class: 'progress' }, h('i', { vars: { '--part': percent(owned.length / all.length) } })),
     h('div', { class: 'filters' },
       segments('Show', ui.show, [['missing', 'Missing'], ['owned', 'Found'], ['all', 'All']], value => set('show', value)),
-      select('Class', ui.role, [['', 'Any class'], ...Object.keys(classWeapons).map(name => [name, name])], value => { store.set('class', value); set('role', value); }),
+      classPicker(() => set('kind', ui.kind)),
       select('Type', ui.kind, [['', 'All types'], ...kinds.map(kind => {
         const part = all.filter(entry => entry.kind === kind);
         return [kind, `${kind} (${part.filter(entry => entry.held.length).length}/${part.length})`];
@@ -769,7 +805,7 @@ function uniques() {
       select('Sort by', ui.sort, [['price', 'Cheapest'], ['dear', 'Most valuable'], ['level', 'Level'], ['name', 'Name'], ['newest', 'Newest find']], value => set('sort', value)),
       ui.show === 'missing' && list.length > 0 && h('button', { type: 'button', onclick: () => copy(list.map(entry => entry.name).join('\n'), `Copied ${plural(list.length, 'name')}.`) }, 'Copy this list')),
     ui.show === 'missing' && h('p', { class: 'quiet' }, `${plural(list.length, 'unique')} to go${ui.kind ? ` in ${ui.kind}` : ''}${ui.role ? ` for a ${ui.role}` : ''}. Buying them all would cost about `, money(missingCost), '.'),
-    classWeapons[ui.role] ? groups.map(section) : h('div', { class: 'tiles' }, shown.map(tile)),
+    classWeapons[ui.role] ? gearGroups.map(section) : h('div', { class: 'tiles' }, shown.map(tile)),
     !list.length && h('p', null, 'Nothing here.'),
     list.length > ui.limit && h('p', null, h('button', { type: 'button', onclick: () => { ui.limit += 120; render(); } }, `Show more (${count(list.length - ui.limit)} left)`)));
 }
