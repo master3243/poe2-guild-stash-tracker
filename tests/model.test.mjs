@@ -10,15 +10,24 @@ const read = (...rows) => parseLog(head + rows.reverse().join('\r\n') + '\r\n');
 const held = slots => Object.fromEntries(slots.map(slot => [`${slot.tab}:${slot.x},${slot.y}:${slot.name}`, slot.qty]));
 
 const market = {
-  league: 'L', rates: { exalted: 100, chaos: 10 },
-  items: { 'Exalted Orb': [0.01, 'Currency', 1], 'Divine Orb': [1, 'Currency', 0] },
+  league: 'L', leaguePath: 'l', rates: { exalted: 100, chaos: 10 },
+  items: { 'Exalted Orb': [0.01, 'Currency', 1], 'Divine Orb': [1, 'Currency', 0, 5, 'currency/divine-orb'] },
   uniques: [
     { n: 'Dusk', b: 'Old Boots', c: 'Boots', p: 0.5, q: 9, t: 0, i: 'x', l: 16, w: 2, h: 2, a: [], m: ['+1'], f: '' },
     { n: 'Dusk', b: 'Fine Old Boots', c: 'Boots', p: 2, q: 9, t: 0, i: 'x', l: 40, w: 2, h: 2, a: [], m: ['+1'], f: '' },
-    { n: 'Dawn', b: 'Iron Ring', c: 'Ring', p: 0.1, q: 9, t: 0, i: 'x', l: 1, w: 1, h: 1, a: [], m: [], f: '' },
+    { n: 'Dawn', b: 'Iron Ring', c: 'Ring', p: 0.1, q: 9, t: 0, i: 'x', l: 1, w: 1, h: 1, a: [], m: [], f: '', u: 'unique-accessories/dawn-iron-ring' },
   ],
   bases: { 'Exalted Orb': ['StackableCurrency', 'a', 1, 1], 'Emerald Ring': ['Ring', 'r', 1, 1], Ring: ['Ring', 'r', 1, 1], 'Old Boots': ['Boots', 'b', 2, 2] },
 };
+
+test('price pages open the exact item', () => {
+  const { item } = createCatalog(market);
+  assert.equal(item('Divine Orb').page, 'https://poe.ninja/poe2/economy/l/currency/divine-orb');
+  assert.equal(item('Dawn Iron Ring').page, 'https://poe.ninja/poe2/economy/l/unique-accessories/dawn-iron-ring');
+  assert.equal(item('Emerald Ring').page, null);
+  // Prices saved by an older build have no pages.
+  assert.equal(createCatalog({ ...market, leaguePath: undefined }).item('Divine Orb').page, null);
+});
 
 test('stack sizes', () => {
   assert.deepEqual(parseStack('10× Exalted Orb'), { qty: 10, name: 'Exalted Orb' });

@@ -5,10 +5,17 @@ import { pathToFileURL } from 'node:url';
 
 const ninja = 'https://poe.ninja/poe2/api';
 const repoe = 'https://repoe-fork.github.io/poe2';
-const exchangeTypes = ['Currency', 'Fragments', 'Abyss', 'UncutGems', 'LineageSupportGems', 'Essences', 'SoulCores',
-  'Idols', 'Runes', 'Ritual', 'Expedition', 'Delirium', 'Breach', 'Verisium'];
-const uniqueTypes = ['UniqueWeapons', 'UniqueArmours', 'UniqueAccessories', 'UniqueFlasks', 'UniqueCharms',
-  'UniqueJewels', 'UniqueSanctumRelics', 'UniqueTablets'];
+// Each type in the price feed, and the name of its section on the poe.ninja website.
+const exchangeTypes = {
+  Currency: 'currency', Fragments: 'fragments', Abyss: 'abyssal-bones', UncutGems: 'uncut-gems',
+  LineageSupportGems: 'lineage-support-gems', Essences: 'essences', SoulCores: 'soul-cores', Idols: 'idols', Runes: 'runes',
+  Ritual: 'omens', Expedition: 'expedition', Delirium: 'distilled-emotions', Breach: 'breach-catalyst', Verisium: 'verisium',
+};
+const uniqueTypes = {
+  UniqueWeapons: 'unique-weapons', UniqueArmours: 'unique-armours', UniqueAccessories: 'unique-accessories',
+  UniqueFlasks: 'unique-flasks', UniqueCharms: 'unique-charms', UniqueJewels: 'unique-jewels',
+  UniqueSanctumRelics: 'unique-relics', UniqueTablets: 'unique-tablets',
+};
 const skippedClasses = /^(QuestItem|HiddenItem|AtlasUpgradeItem|Heist|Microtransaction|InstanceLocalItem|ConventionTreasure|PantheonSoul|UniqueFragment|IncursionArm|GiftBox|.*_OLD$)/;
 
 async function getJson(url) {
@@ -33,7 +40,9 @@ const round = value => Number(Number(value).toPrecision(4));
 const artPath = item => item.visual_identity?.dds_file?.replace(/\.dds$/, '') ?? '';
 const lines = mods => (mods ?? []).map(mod => plain(mod.text)).filter(Boolean);
 
-export function uniqueEntry(line, sizes) {
+const pagePath = (section, item) => item.detailsId ? `${section}/${item.detailsId}` : null;
+
+export function uniqueEntry(line, sizes, section) {
   const [width, height] = sizes.get(line.name) ?? [1, 1];
   const implicit = lines(line.implicitModifiers);
   return {
@@ -41,7 +50,7 @@ export function uniqueEntry(line, sizes) {
     p: round(line.primaryValue), q: line.listingCount ?? 0, t: line.sparkLine?.totalChange ?? null,
     i: line.icon, l: line.levelRequired || 0, w: width, h: height,
     a: lines(line.propertyModifiers), ...(implicit.length && { x: implicit }),
-    m: lines(line.explicitModifiers), f: plain(line.flavourText),
+    m: lines(line.explicitModifiers), f: plain(line.flavourText), u: pagePath(section, line),
   };
 }
 
@@ -53,14 +62,14 @@ async function build() {
 
   const items = {};
   let rates;
-  for (const type of exchangeTypes) {
+  for (const [type, section] of Object.entries(exchangeTypes)) {
     const page = await getJson(`${ninja}/economy/exchange/current/overview?${query(type)}`);
     if (page.core?.primary !== 'divine' || !page.lines?.length) continue;
     rates ??= page.core.rates;
     const details = new Map(page.items.map(item => [item.id, item]));
     for (const line of page.lines) {
       const item = details.get(line.id);
-      if (item) items[item.name] = [round(line.primaryValue), type, line.sparkline?.totalChange ?? null, round(line.volumePrimaryValue ?? 0)];
+      if (item) items[item.name] = [round(line.primaryValue), type, line.sparkline?.totalChange ?? null, round(line.volumePrimaryValue ?? 0), pagePath(section, item)];
     }
   }
   if (!rates?.exalted || !items['Exalted Orb']) throw new Error('The price feed has no exalted rate.');
@@ -68,9 +77,9 @@ async function build() {
   const sizes = new Map(Object.values(await getJson(`${repoe}/uniques.min.json`))
     .map(item => [item.name, [item.inventory_width, item.inventory_height]]));
   const uniques = [];
-  for (const type of uniqueTypes) {
+  for (const [type, section] of Object.entries(uniqueTypes)) {
     const page = await getJson(`${ninja}/economy/stash/current/item/overview?${query(type)}`);
-    for (const line of page.lines ?? []) uniques.push(uniqueEntry(line, sizes));
+    for (const line of page.lines ?? []) uniques.push(uniqueEntry(line, sizes, section));
   }
   if (uniques.length < 100) throw new Error('The price feed has too few uniques.');
 
@@ -81,7 +90,7 @@ async function build() {
     bases[item.name] = [item.item_class, artPath(item), item.inventory_width, item.inventory_height, ...(text ? [text] : [])];
   }
   return {
-    league: league.name, at: new Date().toISOString(), stashAt: process.env.STASH_AT || null,
+    league: league.name, leaguePath: league.url, at: new Date().toISOString(), stashAt: process.env.STASH_AT || null,
     rates: { exalted: rates.exalted, chaos: rates.chaos }, items, uniques, bases,
   };
 }

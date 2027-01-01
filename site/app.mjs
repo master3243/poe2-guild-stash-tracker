@@ -1,6 +1,6 @@
 import {
   bestGemLevel, collection, contributions, createCatalog, gemInfo, gemRequirement, netByName, parseCopiedItem, parseLog, replay, sessions, tabLayout, worthSeries,
-} from './model.mjs?v=0.5.1';
+} from './model.mjs?v=0.5.2';
 
 const $ = id => document.getElementById(id);
 const DATA_POLL = 60_000;
@@ -232,14 +232,15 @@ function openDetail(name) {
   label();
   const dialog = $('detail');
   dialog.replaceChildren(
+    h('div', { class: 'corner' }, h('button', { type: 'button', 'aria-label': 'Close', onclick: () => dialog.close() }, '×')),
     item.icon ? h('div', { class: 'art' }, picture(item)) : '',
     card(name),
     h('div', { class: 'body' },
       h('div', { class: 'actions' },
         watch,
         h('button', { type: 'button', onclick: () => copy(`"${item.title}"`, 'Copied. Paste it into the stash search box in the game.') }, 'Copy in-game search'),
-        h('a', { href: `https://poe2db.tw/us/${encodeURIComponent(item.title.replace(/ \(.*\)$/, '').replaceAll(' ', '_'))}`, target: '_blank', rel: 'noopener noreferrer' }, 'PoE2DB'),
-        h('button', { type: 'button', onclick: () => dialog.close() }, 'Close')),
+        item.page && h('a', { class: 'button', href: item.page, target: '_blank', rel: 'noopener noreferrer', title: 'Open this item on poe.ninja' }, 'Price'),
+        h('a', { class: 'button', title: 'Open this item on PoE2DB', href: `https://poe2db.tw/us/${encodeURIComponent(item.title.replace(/ \(.*\)$/, '').replaceAll(' ', '_'))}`, target: '_blank', rel: 'noopener noreferrer' }, 'PoE2DB')),
       held.length > 0 && h('div', null, h('h3', null, 'Where it is'), h('ul', null, held.slice(0, 12).map(slot => h('li', null,
         h('button', { type: 'button', class: 'linkish', onclick: () => { dialog.close(); ui.stashFilter = item.title; go({ view: 'stash', tab: slot.tab }); } }, `${slot.tab}${slot.qty > 1 ? ` ×${count(slot.qty)}` : ''}`),
         h('span', { class: 'quiet' }, `from ${shortName(slot.by)}, ${moment(slot.since)}`))))),
@@ -537,15 +538,16 @@ function tabContents(tab, matches) {
     }));
     return h('div', null, summary, h('div', { class: 'tab-body' }, h('div', { class: 'scroll' }, grid), stockList(tab.items, matches)));
   }
-  if (tab.layout === 'gems') return h('div', null, summary, gemShelves(tab.items, name => !matches(name)));
+  const gems = tab.layout === 'gems';
   const shelves = new Map();
   for (const slot of tab.items) {
+    if (gems && gemInfo(slot.name)) continue;
     const item = catalog.item(slot.name);
     const shelf = tab.layout === 'uniques' ? item.kind : item.group;
     shelves.set(shelf, [...shelves.get(shelf) ?? [], slot]);
   }
   const total = list => list.reduce((sum, slot) => sum + catalog.value(slot.name, slot.qty), 0);
-  return h('div', null, summary, h('div', { class: 'shelves' }, [...shelves].sort((a, b) => total(b[1]) - total(a[1])).map(([shelf, list]) => h('div', { class: 'shelf' },
+  return h('div', null, summary, gems && gemShelves(tab.items, name => !matches(name)), h('div', { class: 'shelves' }, [...shelves].sort((a, b) => total(b[1]) - total(a[1])).map(([shelf, list]) => h('div', { class: 'shelf' },
     h('h3', null, shelf, h('span', null, total(list) ? money(total(list)) : '')),
     h('div', { class: 'tiles' }, list.sort((a, b) => a.x - b.x).map(slot => {
       const item = catalog.item(slot.name);

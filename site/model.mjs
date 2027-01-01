@@ -178,6 +178,7 @@ export function createCatalog(market) {
   const bases = market?.bases ?? {};
   const prices = market?.items ?? {};
   const exalted = market?.rates?.exalted ?? null;
+  const page = path => path && market.leaguePath ? `https://poe.ninja/poe2/economy/${market.leaguePath}/${path}` : null;
   const baseNames = Object.keys(bases).filter(name => gearClasses.test(bases[name][0])).sort((a, b) => b.length - a.length);
   const cache = new Map();
 
@@ -186,7 +187,7 @@ export function createCatalog(market) {
     if (unique) {
       return {
         name, title: unique.n, base: unique.b, rarity: 'unique', group: 'Uniques', kind: unique.c, icon: unique.i, w: unique.w, h: unique.h,
-        price: unique.p, trend: unique.t, thin: unique.q < 10, level: unique.l, properties: unique.a, implicit: unique.x ?? [], mods: unique.m, flavour: unique.f,
+        price: unique.p, page: page(unique.u), trend: unique.t, thin: unique.q < 10, level: unique.l, properties: unique.a, implicit: unique.x ?? [], mods: unique.m, flavour: unique.f,
       };
     }
     let rarity = 'currency';
@@ -209,13 +210,13 @@ export function createCatalog(market) {
     }
     if (gemInfo(name) || /Gem/.test(base?.[0] ?? '')) rarity = 'gem';
     const [kind, art, w = 1, h = 1, text = ''] = base ?? [];
-    const [price = null, type, trend = null, volume = 0] = prices[name] ?? [];
+    const [price = null, type, trend = null, volume = 0, path] = prices[name] ?? [];
     return {
       name, title, base: rarity === 'rare' ? baseName : null, rarity,
       group: groups[type] ?? (rarity === 'gem' ? 'Uncut gems' : rarity === 'currency' ? 'Other' : 'Gear'),
       kind: kind?.startsWith('Uncut') ? 'Uncut gem' : classNames[kind] ?? kind ?? 'Item',
       icon: art ? `https://repoe-fork.github.io/poe2/${art}.webp` : null,
-      w, h, price, trend, thin: price !== null && volume < 2, level: 0, text, mods: [], implicit: [], properties: [],
+      w, h, price, page: page(path), trend, thin: price !== null && volume < 2, level: 0, text, mods: [], implicit: [], properties: [],
     };
   }
 
