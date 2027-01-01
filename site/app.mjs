@@ -1,6 +1,6 @@
 import {
   bestGemLevel, collection, contributions, createCatalog, gemInfo, gemRequirement, netByName, parseCopiedItem, parseLog, replay, sessions, tabLayout, worthSeries,
-} from './model.mjs?v=0.5.16';
+} from './model.mjs?v=0.5.17';
 
 const $ = id => document.getElementById(id);
 const DATA_POLL = 60_000;
@@ -512,13 +512,27 @@ function worthChart() {
     graph.replaceChildren(...parts);
   }
 
-  // Each member's part at the moment pointed at, or now. The order stays put while the numbers change.
+  // Each member's part at the moment pointed at, or now, biggest first. Ties keep today's order.
   const ranked = [...layers].sort((a, b) => b.worth(points.at(-1)) - a.worth(points.at(-1)));
   const legend = h('ul', { class: 'legend' });
   const share = part => (part > 0 && part < 0.01 ? 'under 1%' : `${Math.round(part * 100)}%`);
   const entry = (item, at) => h('li', { vars: { '--fill': item.color } }, key(item),
     h('span', null, h('span', { class: 'num' }, worth(item.worth(at))), ' ', h('span', { class: 'quiet' }, share(item.worth(at) / (at.worth || 1)))));
-  const drawLegend = at => legend.replaceChildren(...ranked.map(item => entry(item, at)));
+  const blocks = new Map(ranked.map(item => [item, entry(item, points.at(-1))]));
+  const calm = matchMedia('(prefers-reduced-motion: reduce)');
+  const drawLegend = at => {
+    const order = [...ranked].sort((a, b) => b.worth(at) - a.worth(at)).map(item => blocks.get(item));
+    const before = order.map(block => block.getBoundingClientRect());
+    for (const [item, block] of blocks) block.replaceChildren(...entry(item, at).childNodes);
+    if (order.every((block, index) => block === legend.children[index])) return;
+    legend.replaceChildren(...order);
+    // Slide the blocks that changed places from where they were.
+    if (!calm.matches) order.forEach((block, index) => {
+      const after = block.getBoundingClientRect();
+      const [left, top] = [before[index].left - after.left, before[index].top - after.top];
+      if (before[index].width && (left || top)) block.animate([{ transform: `translate(${left}px, ${top}px)` }, { transform: 'none' }], { duration: 220, easing: 'ease-out' });
+    });
+  };
   drawLegend(points.at(-1));
 
   let cursor = points.length - 1;
