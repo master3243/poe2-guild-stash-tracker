@@ -1,6 +1,6 @@
 import {
   bestGemLevel, classWeapons, collection, contributions, createCatalog, gearGroup, gemInfo, gemRequirement, netByName, ownership, parseCopiedItem, parseStash, replay, sessions, suits, tabLayout,
-} from './model.mjs?v=0.6.0';
+} from './model.mjs?v=0.6.1';
 
 const $ = id => document.getElementById(id);
 const DATA_POLL = 60_000;
@@ -38,6 +38,7 @@ const icons = {
   eye: 'M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12zM15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0z',
   eyeOff: 'M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12zM4 20 20 4',
   chest: 'M4 10a5 5 0 0 1 5-5h6a5 5 0 0 1 5 5v9H4zM4 12h6M14 12h6M10 10h4v5h-4z',
+  clock: 'M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17M12 7.5V12l3 2',
   history: 'M3.5 12a8.5 8.5 0 1 0 2.6-6.1L3.5 8.4M3.5 3.8v4.6h4.6M12 7.5V12l3 2',
   chart: 'M3 21h18M6 17v-5M12 17V4M18 17V9',
   calendar: 'M4 6h16v14H4zM4 10.500h16M8 3v4M16 3v4',
@@ -216,33 +217,16 @@ function trackVisit() {
   store.set('seen', JSON.stringify({ base: app.since ?? newest, newest, at: Date.now() }));
 }
 
-// A visit in the activity stops being new once it has been looked at: opened, or
-// on the screen for a moment while somebody is there. Its label stays until the
-// next time it is drawn. What has been looked at is kept by log entry, so a
-// visit that goes on afterwards is new again.
-const read = new Set(store.json('read', []));
-const unread = session => session.who !== me && session.events.some(event => fresh(event.time) && !read.has(event.id));
+// A visit in the activity is new until it is clicked, here or in a pop-up. That
+// is kept by log entry, so a visit that goes on afterwards is new again.
+const clicked = new Set(store.json('clicked', []));
+const unread = session => session.who !== me && session.events.some(event => fresh(event.time) && !clicked.has(event.id));
 function markRead(events) {
   // Another browser tab may have added some.
-  for (const id of [...store.json('read', []), ...events.map(event => event.id)]) read.add(id);
-  store.set('read', JSON.stringify(app.events.filter(event => fresh(event.time) && read.has(event.id)).map(event => event.id)));
+  for (const id of [...store.json('clicked', []), ...events.map(event => event.id)]) clicked.add(id);
+  store.set('clicked', JSON.stringify(app.events.filter(event => fresh(event.time) && clicked.has(event.id)).map(event => event.id)));
+  for (const card of document.querySelectorAll('.haul')) card.drawNew();
 }
-// The heading line of each new card on the page, and for how long it has been in sight.
-const waiting = new Map();
-const viewer = new IntersectionObserver(entries => {
-  for (const { target, isIntersecting } of entries) if (waiting.has(target)) Object.assign(waiting.get(target), { shown: isIntersecting, ticks: 0 });
-}, { threshold: 0.6 });
-setInterval(() => {
-  const here = !document.hidden && Date.now() - touched < IDLE;
-  const looked = [];
-  for (const [line, card] of waiting) {
-    if (line.isConnected && !(here && card.shown && ++card.ticks > 1)) continue;
-    if (line.isConnected) looked.push(...card.events);
-    viewer.unobserve(line);
-    waiting.delete(line);
-  }
-  if (looked.length) markRead(looked);
-}, 700);
 
 /* ---------- Items ---------- */
 
@@ -418,12 +402,12 @@ function crest(who) {
 const person = who => h('span', { class: 'who', title: who }, crest(who), shortName(who), who === me && ' (you)');
 
 // A row of items that opens in place to show the rest.
-function strip(items, max) {
+function strip(items, max, opened = false) {
   const box = h('div', { class: 'cells' });
   const draw = open => box.replaceChildren(...(open ? items : items.slice(0, max)).map(item => cell(item.name, { qty: item.delta, change: true })),
     items.length > max ? h('button', { type: 'button', class: 'more', 'aria-expanded': String(open), onclick: () => { draw(!open); box.querySelector('.more').focus({ preventScroll: true }); } },
       open ? 'Show fewer' : `and ${count(items.length - max)} more`) : '');
-  draw(false);
+  draw(opened);
   return box;
 }
 
@@ -445,9 +429,8 @@ function bubbles(net, columns = false) {
 function haul(session, { max = 12, glow, opened = false } = {}) {
   const value = ([name, delta]) => Math.abs(app.catalog.value(name, delta));
   const sorted = net => [...net].sort((a, b) => value(b) - value(a));
-  const cells = net => strip(net.map(([name, delta]) => ({ name, delta })), max);
+  const cells = (net, all) => strip(net.map(([name, delta]) => ({ name, delta })), max, all);
   const items = sorted(session.net);
-  const isNew = unread(session);
   const id = `${session.who} ${session.start}`;
   const details = () => h('div', { class: 'extra' },
     [...session.tabs].map(tab => {
@@ -462,29 +445,35 @@ function haul(session, { max = 12, glow, opened = false } = {}) {
   const arrow = h('button', { type: 'button', class: 'linkish arrow', 'aria-label': 'Details of this visit' }, icon('down'));
   const extra = h('div', { class: 'extra-slot' });
   let open = opened || openVisits.has(id);
+  // An open card shows every item at the top; its tabs can still be cut short.
+  const main = h('div', { class: 'extra-slot' });
   const draw = () => {
     arrow.setAttribute('aria-expanded', String(open));
+    main.replaceChildren(items.length ? cells(items, open) : '');
     extra.replaceChildren(open ? details() : '');
   };
-  const card = h('article', { class: `haul${glow ?? isNew ? ' new' : ''}`, onclick: event => {
+  const tag = h('span', { class: 'new-tag', title: 'Since your last visit, until you click it' }, 'New');
+  const card = h('article', { class: 'haul', onclick: event => {
+    if (unread(session)) markRead(session.events);
     // Items, links and the opened details keep their own clicks.
     if (!arrow.contains(event.target) && event.target.closest('button, a, .extra')) return;
     open = !open;
     if (!opened) openVisits[open ? 'add' : 'delete'](id);
-    if (isNew) markRead(session.events);
     draw();
   } },
     h('div', { class: 'line' },
-      h('p', null, person(session.who), isNew && h('span', { class: 'new-tag', title: 'You haven’t looked at this yet' }, 'New')),
+      h('p', null, person(session.who), tag),
       h('p', { class: 'bubbles' }, items.length ? bubbles(items, true) : h('span', { class: 'moved when' }, session.events.some(event => !event.known) ? 'changed stacks' : 'tidied up'),
-        h('time', { class: 'moved when', title: new Date(session.end).toLocaleString() }, ago(session.end))),
+        h('time', { class: 'moved when', title: new Date(session.end).toLocaleString() }, icon('clock'), ago(session.end).replace(' ago', ''))),
       arrow),
-    items.length > 0 && cells(items), extra);
+    main, extra);
   draw();
-  if (isNew) {
-    waiting.set(card.firstChild, { events: session.events, shown: false, ticks: 0 });
-    viewer.observe(card.firstChild);
-  }
+  card.drawNew = () => {
+    const isNew = unread(session);
+    tag.hidden = !isNew;
+    card.classList.toggle('new', glow ?? isNew);
+  };
+  card.drawNew();
   return card;
 }
 
@@ -1602,6 +1591,7 @@ $('clock').addEventListener('click', () => {
 // What one member did in an update, in a window over the page.
 function openUpdate(events) {
   hideTip();
+  markRead(events);
   const dialog = $('breakdown');
   dialog.replaceChildren(closeButton(dialog),
     h('header', null, h('h2', null, 'New in the stash')),

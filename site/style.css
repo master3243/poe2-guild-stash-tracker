@@ -200,9 +200,9 @@ dialog .body li { display: flex; justify-content: space-between; gap: 1rem; padd
 .haul { container-type: inline-size; cursor: pointer; } .haul:hover > .line .arrow { color: var(--gold); }
 .haul .line { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 0.35rem 0.75rem; }
 .bubbles { display: flex; flex-wrap: wrap; justify-content: end; gap: 0.3rem 0.4rem; } .bubbles .moved { margin: 0; min-width: 4.1em; text-align: center; }
-.bubbles .price { min-width: 5em; } .bubbles .when { min-width: 6.7em; } .moved.gap { visibility: hidden; } .moved.when { color: var(--dim); font-weight: 400; }
+.bubbles .price { min-width: 5em; } .bubbles .when { display: inline-flex; align-items: center; justify-content: center; gap: 0.35em; min-width: 6.4em; } .when .icon { width: 0.95em; height: 0.95em; } .moved.gap { visibility: hidden; } .moved.when { color: var(--dim); font-weight: 400; }
 .haul .arrow { justify-self: end; display: grid; place-items: center; width: 1.8rem; height: 1.8rem; color: var(--dim); } .arrow .icon { transition: transform 0.2s; } .arrow[aria-expanded=true] .icon { transform: rotate(180deg); }
-@container (max-width: 32rem) { .haul .line { grid-template-columns: minmax(0, 1fr) auto; } .haul .bubbles { grid-area: 2 / 1 / auto / -1; gap: 0.25rem; } .bubbles .moved { min-width: 3.9em; padding-inline: 0.3em; font-size: 0.84em; } .bubbles .price { min-width: 4.8em; } .bubbles .when { min-width: 6.4em; } }
+@container (max-width: 32rem) { .haul .line { grid-template-columns: minmax(0, 1fr) auto; } .haul .bubbles { grid-area: 2 / 1 / auto / -1; gap: 0.25rem; } .bubbles .moved { min-width: 3.9em; padding-inline: 0.3em; font-size: 0.84em; } .bubbles .price { min-width: 4.8em; } .bubbles .when { min-width: 5.8em; } }
 .extra-slot:empty { display: none; } .extra { display: grid; gap: 0.7rem; padding-top: 0.65rem; border-top: 1px solid var(--line); cursor: auto; } .extra p { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem 0.4rem; } .extra b { margin-right: 0.3rem; } .extra .moved { margin: 0; } .extra p + .cells { margin-top: 0.4rem; }
 .haul p { overflow-wrap: anywhere; }
 .cells .more { color: var(--dim); padding-inline: 0.7rem; }
