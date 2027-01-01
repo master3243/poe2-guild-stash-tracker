@@ -74,6 +74,23 @@ const round = value => Number(Number(value).toPrecision(4));
 const artPath = item => item.visual_identity?.dds_file?.replace(/\.dds$/, '') ?? '';
 const lines = mods => (mods ?? []).map(mod => plain(mod.text)).filter(Boolean);
 
+// The last seven days of a price, as the change in percent since a week ago. The
+// feed gives each one in the currency it is traded for most, and a chaos orb may
+// have moved as well, so all of them are turned into divines. `money` has the
+// currencies' own lines by id.
+export function weekInDivines(line, money, seen = []) {
+  const data = line?.sparkline?.data ?? [];
+  const unit = line?.maxVolumeCurrency;
+  if (line?.id === 'divine' || !data.length || seen.includes(line.id)) return [];
+  if (!unit || unit === 'divine') return data;
+  const base = weekInDivines(money.get(unit), money, [...seen, line.id]);
+  return data.map((change, index) => (change === null || typeof base[index] !== 'number' ? null : ((1 + change / 100) * (1 + base[index] / 100) - 1) * 100));
+}
+const tenths = value => Math.round(value * 10) / 10;
+const latest = week => week.findLast(change => typeof change === 'number');
+const trend = week => (latest(week) === undefined ? null : tenths(latest(week)));
+const whole = week => week.map(change => (typeof change === 'number' ? Math.round(change) : null));
+
 const pagePath = (section, item) => item.detailsId ? `${section}/${item.detailsId}` : null;
 
 export function uniqueEntry(line, sizes, section) {
@@ -81,7 +98,7 @@ export function uniqueEntry(line, sizes, section) {
   const implicit = lines(line.implicitModifiers);
   return {
     n: line.name, b: line.baseType, c: plain(line.category).replace('Socketless ', ''),
-    p: round(line.primaryValue), q: line.listingCount ?? 0, t: line.sparkLine?.totalChange ?? null,
+    p: round(line.primaryValue), q: line.listingCount ?? 0, t: trend(line.sparkLine?.data ?? []), d: whole(line.sparkLine?.data ?? []),
     i: line.icon, l: line.levelRequired || 0, w: width, h: height,
     a: lines(line.propertyModifiers), ...(implicit.length && { x: implicit }),
     m: lines(line.explicitModifiers), f: plain(line.flavourText), u: pagePath(section, line),
@@ -101,14 +118,18 @@ async function build(live) {
 
   const items = {};
   let rates;
+  let money;
   for (const [type, section] of Object.entries(exchangeTypes)) {
     const page = await getJson(`${ninja}/economy/exchange/current/overview?${query(type)}`);
     if (page.core?.primary !== 'divine' || !page.lines?.length) continue;
     rates ??= page.core.rates;
+    money ??= new Map(page.lines.map(line => [line.id, line]));
     const details = new Map(page.items.map(item => [item.id, item]));
     for (const line of page.lines) {
       const item = details.get(line.id);
-      if (item) items[item.name] = [round(line.primaryValue), type, line.sparkline?.totalChange ?? null, round(line.volumePrimaryValue ?? 0), pagePath(section, item)];
+      if (!item) continue;
+      const week = weekInDivines(line, money);
+      items[item.name] = [round(line.primaryValue), type, trend(week), round(line.volumePrimaryValue ?? 0), pagePath(section, item), whole(week)];
     }
   }
   if (!rates?.exalted || !items['Exalted Orb']) throw new Error('The price feed has no exalted rate.');

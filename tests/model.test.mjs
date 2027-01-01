@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { bestGemLevel, classWeapons, collection, contributions, createCatalog, gearGroup, netByName, ownership, parseCopiedItem, parseLog, parseStack, replay, sessions, suits, tabLayout } from '../site/model.mjs';
-import { dollarPrices, reusable } from '../src-market/build.mjs';
+import { bestGemLevel, classWeapons, collection, contributions, createCatalog, gearGroup, marketMoves, netByName, ownership, parseCopiedItem, parseLog, parseStack, replay, sessions, suits, tabLayout } from '../site/model.mjs';
+import { dollarPrices, reusable, weekInDivines } from '../src-market/build.mjs';
 
 const head = '\uFEFFDate,Id,League,Account,Action,Stash,Item,X,Y\r\n';
 let nextId = 10;
@@ -257,4 +257,29 @@ test('the dollar price of a divine is read for the right league', () => {
   assert.deepEqual(dollarPrices([listing, shop], 'New League'), [0.035, 0.064]);
   assert.deepEqual(dollarPrices([listing, shop], 'Next League'), []);
   assert.deepEqual(dollarPrices([listing.replaceAll('USD', 'EUR'), undefined], 'New League'), []);
+});
+
+test('a week of prices is turned into divines', () => {
+  const line = (id, maxVolumeCurrency, ...data) => ({ id, maxVolumeCurrency, sparkline: { data } });
+  const money = new Map([line('chaos', 'divine', 0, 50, 100), line('divine', 'chaos', 0, -33, -50), line('exalted', 'chaos', 0, 0, -50)].map(item => [item.id, item]));
+  assert.deepEqual(weekInDivines(line('a', 'divine', 1, null, 3), money), [1, null, 3]);
+  // Half the chaos, but each chaos is worth twice as much.
+  assert.deepEqual(weekInDivines(line('b', 'chaos', 0, null, -50), money), [0, null, 0]);
+  assert.deepEqual(weekInDivines(line('c', 'exalted', 0, 0, 100), money), [0, 50, 100]);
+  assert.deepEqual(weekInDivines(money.get('divine'), money), []);
+  assert.deepEqual(weekInDivines(line('d', 'shell', 5), money), [null]);
+  // Two currencies that are each measured in the other lead nowhere.
+  const loop = new Map([line('x', 'y', 1), line('y', 'x', 1)].map(item => [item.id, item]));
+  assert.deepEqual(weekInDivines(loop.get('x'), loop), [null]);
+});
+
+test('market moves of the stash', () => {
+  const items = { 'Divine Orb': [1, 'Currency', null, 99], Up: [3, 'Currency', 50, 99, '', [0, 25, null, 50, 50, 50, 50]], Down: [1, 'Currency', -50, 99, '', [0, 0, 0, 0, 0, 0, -50]],
+    Rare: [5, 'Currency', 80, 1, '', [80]], Jump: [5, 'Currency', 2000, 99, '', [2000]], Flat: [1, 'Currency', null, 99] };
+  const catalog = createCatalog({ rates: { exalted: 100 }, items });
+  const moves = marketMoves(catalog, [['Divine Orb', 10], ['Up', 1], ['Up', 1], ['Down', 4], ['Rare', 1], ['Jump', 1], ['Flat', 1], ['Unknown', 1]].map(([name, qty]) => ({ name, qty })));
+  assert.deepEqual(moves.days, [22, 22, 23, 23, 24, 24, 24, 20]);
+  assert.deepEqual([moves.before, moves.now, moves.change, moves.left], [22, 20, -2, 3]);
+  assert.deepEqual(Object.fromEntries(moves.rows.map(row => [row.name, row.change])), { 'Divine Orb': 0, Up: 2, Down: -4, Rare: 0, Jump: 0, Flat: 0, Unknown: 0 });
+  assert.equal(marketMoves(catalog, []).part, 0);
 });

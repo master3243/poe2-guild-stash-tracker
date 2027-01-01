@@ -1,6 +1,6 @@
 import {
-  bestGemLevel, classWeapons, collection, contributions, createCatalog, gearGroup, gemInfo, gemRequirement, netByName, ownership, parseCopiedItem, parseStash, replay, sessions, suits, tabLayout,
-} from './model.mjs?v=0.6.2';
+  bestGemLevel, classWeapons, collection, contributions, createCatalog, gearGroup, marketMoves, gemInfo, gemRequirement, netByName, ownership, parseCopiedItem, parseStash, replay, sessions, suits, tabLayout,
+} from './model.mjs?v=0.6.3';
 
 const $ = id => document.getElementById(id);
 const DATA_POLL = 60_000;
@@ -170,6 +170,7 @@ const app = { key: null, digest: null, market: null, catalog: createCatalog(null
 const ui = {
   tab: null, stashFilter: '', show: 'missing', kind: '', role: store.get('class') ?? '', sort: 'price', limit: 60, stashKind: '', stashSort: 'dear', level: Number(store.get('level')) || 30,
   who: '', where: '', direction: '', feedFilter: '', feedLimit: 20, recentLimit: 5, recentNewer: false, money: '',
+  market: 'stash', marketType: '', marketSort: 'effect', marketLimit: 25,
 };
 // One period for the chart and the activity on the overview, another for
 // contributions wherever they are shown.
@@ -193,6 +194,7 @@ function recompute() {
   app.sessions = sessions(events);
   Object.assign(app, ownership(events, slots, catalog.value));
   app.credit = contributions(app.sessions, catalog.value);
+  app.moves = marketMoves(catalog, slots);
   app.worth = slots.reduce((sum, slot) => sum + catalog.value(slot.name, slot.qty), 0);
   app.collection = collection(catalog, slots);
   app.members = [...new Set(events.map(event => event.who))].map((who, index) => {
@@ -298,15 +300,38 @@ function card(name, delta = 0, lines = Infinity) {
       item.price !== null && h('div', { class: 'worth' }, h('span', { class: 'num' }, money(item.price)), ' each', !delta && total > 1 && [', ', money(item.price * total), ` for all ${count(total)}`]),
       delta !== 0 && h('div', null, moved(delta), delta > 0 ? ' put in' : ' taken out', item.price !== null && [', worth ', money(item.price * Math.abs(delta))]),
       item.price === null && h('div', { class: 'quiet' }, 'No known price'),
+      item.price !== null && Math.abs(item.trend) >= 1 && h('div', { class: 'week' }, trendText(item), spark(item), h('span', { class: 'quiet' }, 'in 7 days')),
       item.price !== null && item.thin && h('div', { class: 'quiet' }, 'Rarely traded, so this price is rough'),
       h('div', { class: total && !delta ? 'up' : 'quiet' }, total ? `${count(total)} in the stash${delta ? ' now' : ''}: ${[...new Set(stock.map(slot => slot.tab))].join(', ')}` : 'Not in the stash')),
     giverList(item, stock));
 }
 
-function trendText(value) {
-  if (value === null || Math.abs(value) < 1) return h('span', { class: 'quiet' }, 'steady');
-  return h('span', { class: value > 0 ? 'up' : 'down' }, `${value > 0 ? '▲' : '▼'} ${Math.abs(Math.round(value))}%`);
+// How a price moved over the last seven days, measured in divines.
+function trendText(item) {
+  if (item.trend === null || Math.abs(item.trend) < 1) return h('span', { class: 'quiet' }, 'steady');
+  const [mark, size] = [item.trend > 0 ? '▲' : '▼', count(Math.abs(Math.round(item.trend)))];
+  return item.shaky ? h('span', { class: 'quiet', title: 'Rarely traded or a sudden jump, so this is rough' }, `${mark} ~${size}%`)
+    : h('span', { class: item.trend > 0 ? 'up' : 'down' }, `${mark} ${size}%`);
 }
+// The same as a small line, from a week ago to now.
+function spark(item) {
+  const points = [0, ...item.week].map((change, index) => [index, change]).filter(([, change]) => typeof change === 'number');
+  if (points.length < 3) return '';
+  const values = points.map(([, change]) => change);
+  const [low, high] = [Math.min(...values), Math.max(...values)];
+  // Small wobbles should look small.
+  const room = Math.max(high - low, 8);
+  const line = points.map(([index, change]) => `${(index / 7 * 60 + 2).toFixed(1)},${(18 - (change - (high + low - room) / 2) / room * 14).toFixed(1)}`);
+  const [x, y] = line.at(-1).split(',');
+  return svg('svg', { class: `spark ${item.shaky || Math.abs(item.trend) < 1 ? 'quiet' : item.trend > 0 ? 'up' : 'down'}`, viewBox: '0 0 64 22', 'aria-hidden': 'true' },
+    svg('polyline', { points: line.join(' ') }), svg('circle', { cx: x, cy: y, r: 2 }));
+}
+// A mark beside a price, only when it moved a lot.
+const mover = item => item.price !== null && !item.shaky && Math.abs(item.trend) >= 20
+  && h('span', { class: item.trend > 0 ? 'up' : 'down', title: `${item.trend > 0 ? 'Up' : 'Down'} ${Math.abs(Math.round(item.trend))}% in 7 days` }, item.trend > 0 ? ' ▲' : ' ▼');
+// What prices did to a worth, such as "+52 (▲ 3%)".
+const swing = moves => h('span', { class: moves.change > 0 ? 'up' : 'down' }, money(moves.change, true), ` (${moves.change > 0 ? '▲' : '▼'} ${trim(Math.abs(moves.part) * 100)}%)`);
+const swung = moves => Math.abs(moves.part) >= 0.001 && Math.abs(moves.change) * (app.catalog.exalted ?? 0) >= 0.1;
 
 const closeButton = dialog => h('div', { class: 'corner' }, h('button', { type: 'button', 'aria-label': 'Close', onclick: () => dialog.close() }, '×'));
 
@@ -551,7 +576,7 @@ function overview() {
     if (open) chart.querySelector('details')?.setAttribute('open', '');
     const difference = points.length > 1 && span.period !== 'all' ? points.at(-1).worth - points[0].worth : 0;
     grown.replaceChildren(...(Math.abs(difference) * (catalog.exalted ?? 0) >= 0.1
-      ? [h('dt', null, 'Change'), h('dd', { class: difference > 0 ? 'up' : 'down', title: periodText(span) }, money(difference, true))] : []));
+      ? [h('dt', null, 'From items'), h('dd', { class: difference > 0 ? 'up' : 'down', title: `What went in and out, at today’s prices. ${periodText(span)}` }, money(difference, true))] : []));
   };
   const charted = priced && app.series.length > 1;
   if (charted) drawChart();
@@ -575,6 +600,7 @@ function overview() {
         h('dl', null,
           h('dt', null, 'Holding'), h('dd', null, `${plural(slots.length, 'stack')} in ${plural(app.tabs.length, 'tab')}`),
           grown,
+          swung(app.moves) && [h('dt', null, 'From prices'), h('dd', null, h('a', { class: 'plain', href: link({ view: 'market' }), title: 'What changing prices did to the stash in 7 days' }, swing(app.moves), ' in 7 days'))],
           priced && [h('dt', null, 'Exchange rate'), h('dd', { class: 'rate' }, h('span', { class: 'money' }, '1', orb('div')), ' = ', h('span', { class: 'money' }, count(Math.round(catalog.exalted)), orb('ex')))])),
       charted && h('div', null, h('div', { class: 'corner-chip' }, picker), chart)),
     honours(),
@@ -589,7 +615,7 @@ function overview() {
             h('thead', null, h('tr', null, h('th', null, 'Item'), h('th', { class: 'r wide-only' }, 'Each'), h('th', { class: 'r' }, 'Total'), h('th', { class: 'r' }, '7 days'))),
             h('tbody', null, top.map(row => h('tr', { 'data-item': row.name, onclick: event => event.target.closest('button') || openDetail(row.name) },
               h('td', null, h('div', { class: 'item' }, cell(row.name, { qty: row.qty }), h('button', { type: 'button', class: `linkish name-${row.item.rarity}`, onclick: () => openDetail(row.name) }, row.item.title))),
-              h('td', { class: 'r quiet wide-only' }, money(row.item.price)), h('td', { class: 'r num' }, money(row.worth)), h('td', { class: 'r' }, trendText(row.item.trend)))))))),
+              h('td', { class: 'r quiet wide-only' }, money(row.item.price)), h('td', { class: 'r num' }, money(row.worth)), h('td', { class: 'r' }, trendText(row.item)))))))),
       h('div', { class: 'stackup' },
         h('section', { class: 'panel' },
           h('div', { class: 'head' }, h('h2', null, 'Unique collection'), h('a', { href: link({ view: 'uniques' }) }, 'Open')),
@@ -600,6 +626,7 @@ function overview() {
             row('Most expensive', pick((a, b) => price(b) - price(a)).map(slot => slot.name)),
             row('Cheapest missing', easy.map(entry => entry.full)),
           ] : h('p', { class: 'quiet' }, 'The unique list could not be loaded.')),
+        marketPanel(),
         watchPanel(),
         wealth.length > 0 && h('section', { class: 'panel' },
           h('h2', null, 'Where the value is'),
@@ -613,11 +640,12 @@ function watchPanel() {
   const rows = [...watched].map(id => {
     const held = app.slots.filter(slot => watchId(app.catalog.item(slot.name)) === id);
     const full = held[0]?.name ?? (app.catalog.byName.get(id) ? `${app.catalog.byName.get(id)[0].n} ${app.catalog.byName.get(id)[0].b}` : id);
-    return { id, held, full, isNew: held.some(slot => fresh(slot.since)) };
+    return { id, held, full, item: app.catalog.item(full), isNew: held.some(slot => fresh(slot.since)) };
   }).sort((a, b) => b.isNew - a.isNew || b.held.length - a.held.length);
   return h('section', { class: 'panel' }, h('h2', null, 'Watching'),
     rows.length ? h('table', { class: 'rows' }, h('tbody', null, rows.map(row => h('tr', null,
-      h('td', null, h('div', { class: 'item' }, cell(row.full, { isNew: row.isNew }), h('button', { type: 'button', class: 'linkish', onclick: () => openDetail(row.full) }, row.id))),
+      h('td', null, h('div', { class: 'item' }, cell(row.full, { isNew: row.isNew }), h('div', null, h('button', { type: 'button', class: 'linkish', onclick: () => openDetail(row.full) }, row.id),
+        row.item.price !== null && h('small', null, money(row.item.price), ' ', trendText(row.item))))),
       h('td', { class: `r ${row.held.length ? 'up' : 'quiet'}` }, row.held.length ? `${row.isNew ? 'Just arrived: ' : ''}${[...new Set(row.held.map(slot => slot.tab))].join(', ')}` : 'Not yet')))))
       : h('p', { class: 'quiet' }, 'Open any item and choose “Watch for this”. It will be listed here, and you’ll see when a guildmate drops one in. Only you see your list.'));
 }
@@ -834,9 +862,10 @@ function stash() {
 function tabContents(tab, matches, refresh) {
   const { catalog } = app;
   const worth = tab.items.reduce((sum, slot) => sum + catalog.value(slot.name, slot.qty), 0);
+  const moves = marketMoves(catalog, tab.items);
   const last = app.events.findLast(event => event.tab === tab.name);
   const summary = h('div', { class: 'head' }, h('h2', null, tab.name), h('p', { class: 'quiet' },
-    plural(tab.items.length, 'stack'), worth > 0 && [', worth ', money(worth)], last && `, last used ${ago(last.time)} by ${shortName(last.who)}`));
+    plural(tab.items.length, 'stack'), worth > 0 && [', worth ', money(worth)], swung(moves) && [' ', h('span', { title: 'What changing prices did to this tab in 7 days' }, swing(moves), ' in 7 days')], last && `, last used ${ago(last.time)} by ${shortName(last.who)}`));
   const slotCell = (slot, extra) => cell(slot.name, { qty: slot.qty, dim: !matches(slot.name), isNew: fresh(slot.touched), ...extra });
   if (!tab.items.length) return h('div', null, summary, h('p', { class: 'quiet' }, 'Nothing here right now.'));
 
@@ -861,7 +890,7 @@ function tabContents(tab, matches, refresh) {
     h('h3', null, shelf, h('span', null, total(list) ? money(total(list)) : '')),
     h('div', { class: 'tiles' }, list.sort((a, b) => a.x - b.x).map(slot => {
       const item = catalog.item(slot.name);
-      return h('div', { class: 'tile' }, slotCell(slot), h('span', { class: `name-${item.rarity}`, 'data-item': slot.name }, item.title), item.price !== null && h('small', null, money(item.price * slot.qty)));
+      return h('div', { class: 'tile' }, slotCell(slot), h('span', { class: `name-${item.rarity}`, 'data-item': slot.name }, item.title), item.price !== null && h('small', null, money(item.price * slot.qty), mover(item)));
     }))))));
 }
 
@@ -878,7 +907,7 @@ function uniqueShelves(tab, slotCell, refresh) {
   const hidden = all.length - suited.length;
   const total = part => part.reduce((sum, entry) => sum + value(entry), 0);
   const tile = ({ slot, item }) => h('div', { class: 'tile tall' }, slotCell(slot), h('span', { class: `name-${item.rarity}`, 'data-item': slot.name }, item.title),
-    item.price !== null && h('small', null, money(item.price * slot.qty)));
+    item.price !== null && h('small', null, money(item.price * slot.qty), mover(item)));
   // Shelves follow the chosen order too: by total worth, or the one with the first item leads.
   const shelves = part => h('div', { class: 'shelves' }, [...Map.groupBy(part, ({ item }) => item.kind)].sort((a, b) => (ui.stashSort === 'dear' ? total(b[1]) - total(a[1]) : 0)).map(([kind, shelf]) => {
     return h('div', { class: 'shelf' }, h('h3', null, kind, h('span', null, total(shelf) ? money(total(shelf)) : '')), h('div', { class: 'tiles' }, shelf.map(tile)));
@@ -1006,6 +1035,114 @@ function gear() {
   const number = h('input', { id: 'level-number', type: 'number', min: 1, max: 100, value: ui.level, 'aria-label': 'Character level', oninput: change });
   fill();
   return h('div', { class: 'view' }, h('section', { class: 'panel' }, h('div', { class: 'level' }, h('span', null, 'My character is level'), range, number)), results);
+}
+
+/* ---------- Market watch ---------- */
+
+// One line for an item and what its price did. `last` fills the last column.
+function marketRow({ name, qty, item }, last, brief = false) {
+  const values = [0, ...item.week].filter(change => typeof change === 'number');
+  const peak = !brief && !item.shaky && Math.abs(item.trend) >= 10 && (item.trend >= Math.max(...values) - 0.5 ? 'Highest this week' : item.trend <= Math.min(...values) + 0.5 ? 'Lowest this week' : '');
+  return h('tr', { 'data-item': name, onclick: event => event.target.closest('button') || openDetail(name) },
+    h('td', null, h('div', { class: 'item' }, cell(name, { qty }), h('div', null,
+      h('button', { type: 'button', class: `linkish name-${item.rarity}`, onclick: () => openDetail(name) }, item.title), peak && h('small', null, peak)))),
+    !brief && h('td', { class: 'r quiet wide-only' }, money(item.price)),
+    h('td', { class: 'r' }, h('div', { class: 'week' }, !brief && spark(item), trendText(item))),
+    h('td', { class: 'r num' }, last));
+}
+const marketHead = last => h('thead', null, h('tr', null, h('th', null, 'Item'), h('th', { class: 'r wide-only' }, 'Each'), h('th', { class: 'r' }, '7 days'), h('th', { class: 'r' }, last)));
+const gainers = rows => rows.filter(row => row.change > 0).sort((a, b) => b.change - a.change);
+const losers = rows => rows.filter(row => row.change < 0).sort((a, b) => a.change - b.change);
+
+// The front page shows only what moved the stash the most.
+function marketPanel() {
+  const { moves } = app;
+  if (!swung(moves)) return '';
+  const list = (label, rows) => rows.length > 0 && h('tbody', null, h('tr', null, h('th', { colspan: 3, scope: 'rowgroup' }, label)), rows.slice(0, 3).map(row => marketRow(row, net(row.change), true)));
+  return h('section', { class: 'panel market-brief' },
+    h('div', { class: 'head' }, h('h2', null, 'Market watch'), h('a', { href: link({ view: 'market' }) }, 'Open')),
+    h('p', null, 'Prices moved our stash by ', h('span', { class: 'num' }, swing(moves)), ' in 7 days'),
+    h('table', { class: 'rows' }, list('Went up', gainers(moves.rows)), list('Went down', losers(moves.rows))));
+}
+
+// What each day's prices did, as bars above and below a line.
+function dayBars({ days }) {
+  const steps = days.slice(1).map((value, index) => value - days[index]);
+  const [high, low] = [Math.max(0, ...steps), Math.max(0, ...steps.map(step => -step))];
+  const size = step => `${(Math.abs(step) / (high + low || 1) * 8).toFixed(2)}rem`;
+  const at = Date.parse(app.market.at);
+  return h('ol', { class: 'day-bars', vars: { '--high': size(high), '--low': size(low) } }, steps.map((step, index) => {
+    const date = new Date(at - (6 - index) * 86_400_000);
+    const label = h('span', null, Math.abs(step) * (app.catalog.exalted ?? 0) >= 0.1 ? amount(step, true)[0] : '0', amount(step, true)[1] === 'ex' && step ? ' ex' : '');
+    const bar = h('i', { vars: { '--size': size(step) } });
+    return h('li', { class: step < 0 ? 'down' : 'up' },
+      h('div', null, step >= 0 && [label, bar]), h('div', null, step < 0 && [bar, label]),
+      h('small', null, index === 6 ? 'Today' : date.toLocaleDateString(undefined, { weekday: 'short' }), h('span', { class: 'wide-only' }, index === 6 ? '' : ` ${date.getDate()}`)));
+  }));
+}
+
+function marketWatch() {
+  const { catalog, moves } = app;
+  if (catalog.exalted === null) return h('section', { class: 'panel' }, h('h2', null, 'Market watch'), h('p', null, 'This needs prices, and they could not be loaded. Try again later.'));
+  const [up, down] = [gainers(moves.rows), losers(moves.rows)];
+  const exalted = catalog.item('Exalted Orb').trend;
+  const sum = rows => rows.reduce((total, row) => total + row.change, 0);
+  const best = (title, rows) => h('section', { class: 'panel' }, h('h2', null, title),
+    rows.length ? h('table', { class: 'rows' }, marketHead('Effect'), h('tbody', null, rows.slice(0, 5).map(row => marketRow(row, net(row.change))))) : h('p', { class: 'quiet' }, 'Nothing this week.'));
+
+  const held = new Map(moves.rows.map(row => [row.name, row]));
+  const everything = [...Object.keys(app.market.items), ...app.market.uniques.map(unique => `${unique.n} ${unique.b}`)]
+    .map(name => held.get(name) ?? { name, qty: 0, item: catalog.item(name), worth: 0, change: 0 });
+  const views = {
+    stash: ['In our stash', () => moves.rows.filter(row => row.worth > 0)],
+    // Cheap or rarely traded things jump around all day and would fill the list.
+    all: ['Whole market', () => everything.filter(({ item }) => !item.shaky && item.price * catalog.exalted >= 1)],
+    watching: ['My watch list', () => everything.filter(({ item }) => watched.has(watchId(item)))],
+  };
+  const results = h('div');
+  const controls = h('div', { class: 'filters' });
+  const fill = () => {
+    const ours = ui.market === 'stash';
+    if (!ours && ui.marketSort === 'effect') ui.marketSort = 'rise';
+    const all = views[ui.market][1]();
+    const groups = [...new Set(all.map(({ item }) => item.group))].sort();
+    if (!groups.includes(ui.marketType)) ui.marketType = '';
+    const trend = item => (item.shaky ? 0 : item.trend ?? 0);
+    const sorts = {
+      effect: ['Effect on our stash', (a, b) => Math.abs(b.change) - Math.abs(a.change) || b.worth - a.worth],
+      rise: ['Biggest rise', (a, b) => trend(b.item) - trend(a.item)], fall: ['Biggest fall', (a, b) => trend(a.item) - trend(b.item)],
+      dear: ours ? ['Most valuable', (a, b) => b.worth - a.worth] : ['Most expensive', (a, b) => b.item.price - a.item.price],
+    };
+    if (!ours) delete sorts.effect;
+    const rows = all.filter(({ item }) => !ui.marketType || item.group === ui.marketType).sort(sorts[ui.marketSort][1]);
+    const set = (name, value) => { ui[name] = value; ui.marketLimit = 25; fill(); };
+    controls.replaceChildren(segments('Show', ui.market, Object.entries(views).map(([id, [label]]) => [id, label]), value => { ui.marketSort = value === 'stash' ? 'effect' : 'rise'; set('market', value); }),
+      select('Type', ui.marketType, [['', 'Everything'], ...groups.map(group => [group, group])], value => set('marketType', value)),
+      select('Sort by', ui.marketSort, Object.entries(sorts).map(([id, [label]]) => [id, label]), value => set('marketSort', value)));
+    results.replaceChildren(ui.market === 'all' ? h('p', { class: 'quiet' }, 'Without things that are rarely traded or cost less than 1 exalted.') : '', rows.length ? h('table', { class: 'rows' }, marketHead(ours ? 'Effect' : 'We have'),
+      h('tbody', null, rows.slice(0, ui.marketLimit).map(row => marketRow(row, ours ? (row.before === null ? h('span', { class: 'quiet', title: 'Too rough to count' }, '–') : net(row.change)) : row.qty ? `×${count(row.qty)}` : h('span', { class: 'quiet' }, '–')))))
+      : h('p', { class: 'quiet' }, ui.market === 'watching' ? 'Open any item and choose “Watch for this” to follow its price here.' : 'Nothing to show.'),
+      rows.length > ui.marketLimit ? h('button', { type: 'button', class: 'more', onclick: () => { ui.marketLimit += 50; fill(); } }, `See more (${count(rows.length - ui.marketLimit)} left)`) : '');
+  };
+  fill();
+
+  return h('div', { class: 'view' },
+    h('section', { class: 'panel hero market' },
+      h('div', null, h('h2', null, 'Prices moved our stash by'),
+        h('p', { class: `figure ${swung(moves) ? (moves.change > 0 ? 'up' : 'down') : ''}` }, swung(moves) ? money(moves.change, true) : '0'),
+        h('p', { class: 'quiet' }, 'in 7 days, for what is in it now'),
+        h('dl', null,
+          h('dt', null, 'A week ago'), h('dd', null, money(moves.before)),
+          h('dt', null, 'Now'), h('dd', null, money(moves.now), ' ', swung(moves) && h('span', { class: moves.change > 0 ? 'up' : 'down' }, `${moves.change > 0 ? '▲' : '▼'} ${trim(Math.abs(moves.part) * 100)}%`)),
+          up.length > 0 && [h('dt', null, 'Went up'), h('dd', null, `${plural(up.length, 'item')}, `, net(sum(up)))],
+          down.length > 0 && [h('dt', null, 'Went down'), h('dd', null, `${plural(down.length, 'item')}, `, net(sum(down)))],
+          h('dt', null, 'Exchange rate'), h('dd', { class: 'rate' }, h('span', { class: 'money' }, '1', orb('div')), ' = ', h('span', { class: 'money' }, count(Math.round(catalog.exalted)), orb('ex')), ' ',
+            exalted !== null && trendText({ trend: (1 / (1 + exalted / 100) - 1) * 100 })))),
+      h('div', null, h('p', { class: 'quiet' }, 'Day by day'), dayBars(moves))),
+    h('div', { class: 'halves' }, best('Helped us the most', up), best('Cost us the most', down)),
+    h('section', { class: 'panel' }, h('div', { class: 'head' }, h('h2', null, 'All prices'), controls), results),
+    h('p', { class: 'quiet' }, 'Changes are measured in divines, so when nearly everything falls, it is the divine that got stronger.',
+      moves.left > 0 && ` ${plural(moves.left, 'item')} in the stash ${moves.left === 1 ? 'is' : 'are'} left out of the totals, because ${moves.left === 1 ? 'it is' : 'they are'} rarely traded or the price jumped too suddenly to trust.`));
 }
 
 /* ---------- Activity ---------- */
@@ -1389,13 +1526,13 @@ document.addEventListener('keydown', event => {
 
 /* ---------- Routing. The hash never reaches the server. ---------- */
 
-const views = { overview, stash, contributions: contributionsView, activity, uniques: () => other('uniques', uniques), gear: () => other('gear', gear) };
+const views = { overview, stash, contributions: contributionsView, activity, market: () => other('market', marketWatch), uniques: () => other('uniques', uniques), gear: () => other('gear', gear) };
 // The main tabs: a label, the views it holds, and an icon.
 const tabs = [['Overview', ['overview']], ['Stash', ['stash'], 'chest'], ['Contributions', ['contributions'], 'chart'],
-  ['Activity', ['activity'], 'history'], ['Other', ['uniques', 'gear']]];
+  ['Activity', ['activity'], 'history'], ['Other', ['market', 'uniques', 'gear']]];
 
 function other(open, view) {
-  const inner = [['uniques', 'Uniques'], ['gear', 'Gear up']];
+  const inner = [['market', 'Market watch'], ['uniques', 'Uniques'], ['gear', 'Gear up']];
   return h('div', null, h('nav', { class: 'inner-tabs', 'aria-label': 'Other' },
     inner.map(([id, label]) => h('a', { href: link({ view: id }), 'aria-current': id === open && 'page' }, label))), view());
 }
