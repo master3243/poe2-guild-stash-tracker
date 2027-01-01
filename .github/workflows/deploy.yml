@@ -1,6 +1,8 @@
 name: Publish guild stash dashboard
 
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
     inputs:
       asset_sha256:
@@ -31,6 +33,12 @@ jobs:
           EXPECTED: ${{ inputs.asset_sha256 }}
         shell: bash
         run: |
+          # publish.mjs passes the hash. A push has none, so use the one GitHub
+          # recorded for the Release asset.
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            EXPECTED=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/stash-data" \
+              --jq '.assets[] | select(.name == "stash.csv.gz.enc") | .digest | ltrimstr("sha256:")')
+          fi
           [[ "$EXPECTED" =~ ^[0-9a-f]{64}$ ]]
           gh release download stash-data --pattern stash.csv.gz.enc --dir site
           echo "$EXPECTED  site/stash.csv.gz.enc" | sha256sum --check
