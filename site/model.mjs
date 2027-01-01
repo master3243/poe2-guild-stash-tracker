@@ -249,11 +249,12 @@ export function createCatalog(market) {
   return { exalted, byName, item, league: market?.league ?? null, value: (name, qty = 1) => qty * (item(name).price ?? 0) };
 }
 
-// Stash worth after each movement, at today's prices, with `parts` splitting it
-// by who put the contents in. What was there before the log began is under ''.
+// Who the contents came from: `pools` has each item's members and amounts now,
+// and `series` the stash worth after each movement, at today's prices, with
+// `parts` splitting it by member. What was there before the log is under ''.
 // Members take their own share of an item first, then an even cut of everyone
 // else's. Putting that item back later restores the shares it came from.
-export function worthSeries(events, slots, value) {
+export function ownership(events, slots, value) {
   const pools = new Map();
   const owed = new Map();
   const worths = new Map();
@@ -297,7 +298,7 @@ export function worthSeries(events, slots, value) {
     if (points.at(-1)?.time === time) points[points.length - 1] = point;
     else points.push(point);
   }
-  return points;
+  return { series: points, pools };
 }
 
 export function collection(catalog, slots) {

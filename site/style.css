@@ -59,16 +59,22 @@ input::placeholder { color: #94886f; }
 .moved { display: inline-block; margin-inline: 0.1em; padding: 0 0.45em; border: 1px solid color-mix(in srgb, currentColor 45%, transparent); border-radius: 1em; background: color-mix(in srgb, currentColor 14%, transparent); font-weight: 700; font-size: 0.95em; line-height: 1.45; white-space: nowrap; }
 
 /* Header */
-#guild-motto { text-align: center; padding: 0.5rem 1rem 0; }
+/* The guild's few words, across about a tenth of the screen. */
+#guild-motto { display: flex; align-items: center; justify-content: center; gap: clamp(0.75rem, 3vw, 2rem); width: min(100%, 82rem); min-height: 10vh; margin-inline: auto; padding: 0 1rem 0.5rem; text-align: center; text-wrap: balance;
+  font-family: var(--caps); font-weight: 700; font-size: clamp(1.6rem, min(6.5vh, 7vw), 4rem); line-height: 1.05; color: #f0d9a8; text-shadow: 0 0 1.2rem #d9a24a66, 0 2px 3px #000; overflow-wrap: anywhere; }
+#guild-motto::before, #guild-motto::after { content: ''; flex: 1 1 1.5rem; min-width: 1rem; max-width: 16rem; height: 1px; background: linear-gradient(90deg, transparent, var(--gold)); } #guild-motto::after { transform: scaleX(-1); }
 .top, main, .tabs, footer { width: min(100%, 82rem); margin-inline: auto; padding-inline: max(1rem, env(safe-area-inset-left)); }
-.top { display: grid; grid-template-columns: auto minmax(0, 34rem) auto; align-items: center; justify-content: space-between; gap: 1.25rem; padding-block: 1rem 0.9rem; }
+.top { display: flex; align-items: center; gap: 0.9rem; padding-block: 1rem 0.9rem; }
 .brand { display: flex; align-items: center; gap: 0.65rem; color: var(--ink); text-decoration: none; }
 .brand h1 { font-size: 1.75rem; white-space: nowrap; }
-#fresh { text-align: right; font-size: 0.95rem; line-height: 1.25; color: var(--dim); }
+#fresh { margin-left: auto; text-align: right; font-size: 0.95rem; line-height: 1.25; color: var(--dim); }
 #fresh b { display: block; color: var(--ink); font-weight: 400; }
 #fresh.stale b { color: var(--down); }
-.finder { position: relative; }
-.finder input { width: 100%; min-height: 2.9rem; padding-left: 1rem; }
+/* A magnifying glass that opens into the search box. */
+.finder { position: relative; flex: none; width: 2.9rem; height: 2.9rem; transition: width 0.18s ease-out; } .finder.open { width: min(34rem, 60vw); }
+.finder > button { position: absolute; inset: 0 0 0 auto; width: 2.9rem; padding: 0; color: var(--gold); font-size: 1.25rem; }
+.finder input { width: 100%; height: 100%; padding-inline: 0; visibility: hidden; } .finder.open input { padding-inline: 1rem 3.2rem; visibility: visible; } .finder.open > button { border-color: transparent; background: none; }
+.finder input::-webkit-search-cancel-button { display: none; }
 #found { position: absolute; z-index: 30; inset: calc(100% + 4px) 0 auto; max-height: min(70vh, 32rem); overflow-y: auto; background: #0d0b09; border: 1px solid var(--bronze); box-shadow: 0 18px 40px #000c; }
 #found p { padding: 0.8rem 1rem; color: var(--dim); }
 #found [role=option] { display: grid; grid-template-columns: 2.75rem 1fr auto; gap: 0.75rem; align-items: center; width: 100%; text-align: left; background: none; border: 0; border-radius: 0; padding: 0.35rem 0.75rem; }
@@ -124,7 +130,8 @@ main { flex: 1; padding-bottom: 3rem; }
 .card .flavour { color: var(--unique); font-style: italic; white-space: pre-line; }
 .card .text { white-space: pre-line; color: var(--dim); }
 .card .worth { font-size: 1.15rem; }
-#tip { position: fixed; z-index: 50; top: 0; left: 0; width: max-content; max-width: min(25rem, calc(100vw - 1rem)); pointer-events: none; box-shadow: 0 12px 40px #000e; }
+.card .split { height: 0.6rem; margin: 0.3rem 0 0.4rem; } .card .names { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.1rem 1rem; }
+#tip { position: fixed; inset: 0 auto auto 0; margin: 0; padding: 0; border: 0; overflow: visible; color: inherit; background: none; width: max-content; max-width: min(25rem, calc(100vw - 1rem)); pointer-events: none; box-shadow: 0 12px 40px #000e; }
 dialog { width: min(38rem, calc(100vw - 1.5rem)); max-height: calc(100dvh - 2rem); padding: 0; color: inherit; background: #0c0a08; border: 1px solid var(--bronze); overflow-y: auto; }
 dialog::backdrop { background: #000b; }
 dialog .card { border: 0; } dialog .corner + .card header { padding-inline: 3.25rem; }
@@ -275,15 +282,15 @@ footer { padding-block: 1.25rem 2rem; color: var(--dim); font-size: 0.97rem; dis
 #toasts { position: fixed; z-index: 60; right: 1rem; bottom: 1rem; display: grid; gap: 0.5rem; max-width: min(24rem, calc(100vw - 2rem)); }
 #toasts p { padding: 0.75rem 1rem; background: #1e1710; border: 1px solid var(--gold); box-shadow: 0 10px 30px #000c; animation: arrive 0.25s ease-out; }
 @keyframes arrive { from { transform: translateY(0.75rem); opacity: 0; } }
-@media (prefers-reduced-motion: reduce) { #toasts p { animation: none; } }
+@media (prefers-reduced-motion: reduce) { #toasts p { animation: none; } .finder { transition: none; } }
 
 @media (max-width: 60rem) {
   .columns, .hero, .tab-body { grid-template-columns: minmax(0, 1fr); }
-  .top { grid-template-columns: 1fr auto; gap: 0.75rem 1rem; } .finder { grid-column: 1 / -1; grid-row: 2; }
+  .top:has(.finder.open) #fresh { display: none; } .finder.open { flex: 1; width: auto; }
 }
 @media (max-width: 34rem) {
   .days > li { grid-template-columns: minmax(0, 1fr); } .days ul { grid-column: 1; } .legend li { flex: 1 1 8rem; min-width: 8rem; }
-  .brand h1 { font-size: 1.4rem; } #fresh { font-size: 0.9rem; }
+  .brand h1 { font-size: 1.3rem; } #fresh { font-size: 0.85rem; } .top { gap: 0.6rem; } .top:has(.finder.open) h1 { display: none; }
   .tabs a { padding-inline: 0.85rem; font-size: 1.05rem; }
   .panel { padding: 0.35rem 0.25rem 0.5rem; }
   .period .segments button { padding-inline: 0.4rem; font-size: 0.92rem; white-space: nowrap; }

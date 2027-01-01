@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { bestGemLevel, collection, contributions, createCatalog, netByName, parseCopiedItem, parseLog, parseStack, replay, sessions, tabLayout, worthSeries } from '../site/model.mjs';
+import { bestGemLevel, collection, contributions, createCatalog, netByName, ownership, parseCopiedItem, parseLog, parseStack, replay, sessions, tabLayout } from '../site/model.mjs';
 
 const head = '\uFEFFDate,Id,League,Account,Action,Stash,Item,X,Y\r\n';
 let nextId = 10;
@@ -50,14 +50,14 @@ test('movements in the same second follow their ids', () => {
 test('a stack older than the log has an unknown change', () => {
   const { events, slots } = replay(read(row(0, 'a', 'modified', 'T', '50× Exalted Orb'), row(1, 'a', 'modified', 'T', '60× Exalted Orb')));
   assert.deepEqual(events.map(event => [event.delta, event.known]), [[0, false], [10, true]]);
-  assert.equal(worthSeries(events, slots, createCatalog(market).value).at(-1).worth, 0.6);
+  assert.equal(ownership(events, slots, createCatalog(market).value).series.at(-1).worth, 0.6);
 });
 
 test('worth is split by who put things in', () => {
   const { value } = createCatalog(market);
   const split = (...rows) => {
     const { events, slots } = replay(read(...rows));
-    return worthSeries(events, slots, value).map(point => {
+    return ownership(events, slots, value).series.map(point => {
       assert.ok(Math.abs(point.worth - [...point.parts.values()].reduce((sum, worth) => sum + worth, 0)) < 1e-9);
       return Object.fromEntries([...point.parts].map(([who, worth]) => [who, Math.round(worth * 1000) / 1000]));
     });
@@ -71,6 +71,8 @@ test('worth is split by who put things in', () => {
   // Stock from before the log belongs to nobody.
   assert.deepEqual(split(row(0, 'a', 'removed', 'T', '3× Divine Orb'), row(1, 'a', 'modified', 'T', '4× Divine Orb', 1), row(2, 'a', 'modified', 'T', '6× Divine Orb', 1)),
     [{ '': 4 }, { '': 4 }, { '': 6 }]);
+  const { events, slots } = replay(read(...given));
+  assert.deepEqual([...ownership(events, slots, value).pools.get('Divine Orb')], [['a', 6], ['b', 2]]);
 });
 
 test('unique tabs share slot numbers', () => {

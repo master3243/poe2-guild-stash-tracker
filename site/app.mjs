@@ -1,6 +1,6 @@
 import {
-  bestGemLevel, collection, contributions, createCatalog, gemInfo, gemRequirement, netByName, parseCopiedItem, parseStash, replay, sessions, tabLayout, worthSeries,
-} from './model.mjs?v=0.5.18';
+  bestGemLevel, collection, contributions, createCatalog, gemInfo, gemRequirement, netByName, ownership, parseCopiedItem, parseStash, replay, sessions, tabLayout,
+} from './model.mjs?v=0.5.19';
 
 const $ = id => document.getElementById(id);
 const DATA_POLL = 60_000;
@@ -39,6 +39,8 @@ const icons = {
   chest: 'M4 10a5 5 0 0 1 5-5h6a5 5 0 0 1 5 5v9H4zM4 12h6M14 12h6M10 10h4v5h-4z',
   history: 'M3.5 12a8.5 8.5 0 1 0 2.6-6.1L3.5 8.4M3.5 3.8v4.6h4.6M12 7.5V12l3 2',
   chart: 'M3 21h18M6 17v-5M12 17V4M18 17V9',
+  search: 'M10.5 17a6.500 6.500 0 1 0 0-13 6.500 6.500 0 0 0 0 13zM15.300 15.300 21 21',
+  close: 'M5 5l14 14M19 5 5 19',
   list: 'M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01',
 };
 const icon = name => svg('svg', { class: 'icon', viewBox: '0 0 24 24', 'aria-hidden': 'true' }, svg('path', { d: icons[name] }));
@@ -93,6 +95,7 @@ const signed = delta => `${delta > 0 ? '+' : '−'}${count(Math.abs(delta))}`;
 // How many items went in or out, as a green or red tag.
 const moved = delta => h('span', { class: `moved ${delta > 0 ? 'up' : 'down'}`, title: `${count(Math.abs(delta))} ${delta > 0 ? 'put in' : 'taken out'}` }, signed(delta));
 const trim = value => value.toLocaleString(undefined, { maximumFractionDigits: value < 10 ? 1 : 0 });
+const share = part => (part > 0 && part < 0.01 ? 'under 1%' : `${Math.round(part * 100)}%`);
 const shortName = account => account.replace(/#\d+$/, '');
 const day = time => new Date(time).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 const clock = time => new Date(time).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
@@ -165,7 +168,8 @@ function recompute() {
   Object.assign(app, replay(app.log));
   const { catalog, events, slots } = app;
   app.sessions = sessions(events);
-  app.series = worthSeries(events, slots, catalog.value);
+  Object.assign(app, ownership(events, slots, catalog.value));
+  app.credit = contributions(app.sessions, catalog.value);
   app.worth = slots.reduce((sum, slot) => sum + catalog.value(slot.name, slot.qty), 0);
   app.collection = collection(catalog, slots);
   app.members = [...new Set(events.map(event => event.who))].map((who, index) => {
@@ -213,6 +217,31 @@ function cell(name, { qty = 1, change = false, dim = false, isNew = false, posit
   return button;
 }
 
+// Who an item came from, biggest share first. For one that has left the stash,
+// that is whoever still has the credit for it.
+function givers(item, stock) {
+  const from = new Map();
+  const add = (who, qty) => qty > 1e-6 && from.set(who, (from.get(who) ?? 0) + qty);
+  if (!stock.length) {
+    for (const row of app.credit) for (const [name, qty] of row.added) if (watchId(app.catalog.item(name)) === watchId(item)) add(row.who, qty);
+  } else if (['currency', 'gem'].includes(item.rarity)) {
+    for (const [who, qty] of app.pools.get(item.name) ?? []) add(who, qty);
+  } else {
+    for (const slot of stock) add(slot.by, slot.qty);
+  }
+  const total = [...from.values()].reduce((sum, qty) => sum + qty, 0);
+  return [...from].map(([who, qty]) => ({ who, part: qty / total })).sort((a, b) => b.part - a.part);
+}
+function giverList(item, stock) {
+  const list = givers(item, stock);
+  if (!list.length) return null;
+  const color = who => app.members.find(member => member.who === who)?.color ?? '#6b6252';
+  return h('section', { class: 'givers' }, h('p', { class: 'quiet' }, stock.length ? 'Put in by' : 'Was put in by'),
+    list.length > 1 && h('div', { class: 'split', 'aria-hidden': 'true' }, list.map(({ who, part }) => h('i', { vars: { '--fill': color(who), '--part': String(part) } }))),
+    h('p', { class: 'names' }, list.slice(0, 6).map(({ who, part }) => h('span', null, who ? person(who) : h('span', { class: 'key', vars: { '--fill': color(who) } }, h('i'), 'Before the log'), list.length > 1 && h('span', { class: 'quiet' }, ` ${share(part)}`))),
+      list.length > 6 && h('span', { class: 'quiet' }, `and ${list.length - 6} more`)));
+}
+
 // With a delta, the card is about that movement and not about what the stash holds.
 function card(name, delta = 0) {
   const item = app.catalog.item(name);
@@ -230,7 +259,8 @@ function card(name, delta = 0) {
       delta !== 0 && h('div', null, moved(delta), delta > 0 ? ' put in' : ' taken out', item.price !== null && [', worth ', money(item.price * Math.abs(delta))]),
       item.price === null && h('div', { class: 'quiet' }, delta ? 'No known price, so it counts as 0' : 'No known price'),
       item.price !== null && item.thin && h('div', { class: 'quiet' }, 'Rarely traded, so this price is rough'),
-      h('div', { class: total && !delta ? 'up' : 'quiet' }, total ? `${count(total)} in the stash${delta ? ' now' : ''}: ${[...new Set(stock.map(slot => slot.tab))].join(', ')}` : 'Not in the stash')));
+      h('div', { class: total && !delta ? 'up' : 'quiet' }, total ? `${count(total)} in the stash${delta ? ' now' : ''}: ${[...new Set(stock.map(slot => slot.tab))].join(', ')}` : 'Not in the stash')),
+    giverList(item, stock));
 }
 
 function trendText(value) {
@@ -287,11 +317,13 @@ function toggleWatch(id) {
 
 const tip = $('tip');
 function hideTip() {
-  tip.hidden = true;
+  if (tip.matches(':popover-open')) tip.hidePopover();
 }
 function showTip(target) {
   tip.replaceChildren(card(target.dataset.item, Number(target.dataset.delta ?? 0)));
-  tip.hidden = false;
+  // As a popover it also shows above an open window. Reopening it puts it on top.
+  hideTip();
+  tip.showPopover();
   const box = target.getBoundingClientRect();
   const left = box.right + 10 + tip.offsetWidth < innerWidth ? box.right + 10 : Math.max(8, box.left - tip.offsetWidth - 10);
   const top = Math.min(Math.max(8, box.top - 20), Math.max(8, innerHeight - tip.offsetHeight - 8));
@@ -343,7 +375,7 @@ function haul(session, { max = 12, expand = false } = {}) {
     expand && h('details', null, h('summary', null, `Every movement (${count(session.events.length)})`),
       h('div', { class: 'scroll' }, h('table', { class: 'rows' }, h('tbody', null, [...session.events].reverse().map(event => h('tr', null,
         h('td', { class: 'quiet' }, clock(event.time)), h('td', null, event.action), h('td', null, event.tab),
-        h('td', { class: 'r' }, event.known && event.delta !== 0 && moved(event.delta)), h('td', null, event.name))))))));
+        h('td', { class: 'r' }, event.known && event.delta !== 0 && moved(event.delta)), h('td', null, h('span', { 'data-item': event.name, 'data-delta': event.delta && String(event.delta) }, event.name)))))))));
 }
 
 function select(label, value, options, change) {
@@ -404,7 +436,7 @@ function overview() {
           h('table', { class: 'rows' },
             h('thead', null, h('tr', null, h('th', null, 'Item'), h('th', { class: 'r wide-only' }, 'Each'), h('th', { class: 'r' }, 'Total'), h('th', { class: 'r' }, '7 days'))),
             h('tbody', null, top.map(row => h('tr', null,
-              h('td', null, h('div', { class: 'item' }, cell(row.name, { qty: row.qty }), h('button', { type: 'button', class: `linkish name-${row.item.rarity}`, onclick: () => openDetail(row.name) }, row.item.title))),
+              h('td', null, h('div', { class: 'item' }, cell(row.name, { qty: row.qty }), h('button', { type: 'button', class: `linkish name-${row.item.rarity}`, 'data-item': row.name, onclick: () => openDetail(row.name) }, row.item.title))),
               h('td', { class: 'r quiet wide-only' }, money(row.item.price)), h('td', { class: 'r num' }, money(row.worth)), h('td', { class: 'r' }, trendText(row.item.trend)))))))),
       h('div', { class: 'stackup' },
         h('section', { class: 'panel' },
@@ -524,7 +556,6 @@ function worthChart() {
   // Each member's part at the moment pointed at, or now, biggest first. Ties keep today's order.
   const ranked = [...layers].sort((a, b) => b.worth(points.at(-1)) - a.worth(points.at(-1)));
   const legend = h('ul', { class: 'legend' });
-  const share = part => (part > 0 && part < 0.01 ? 'under 1%' : `${Math.round(part * 100)}%`);
   const entry = (item, at) => h('li', { vars: { '--fill': item.color } }, key(item),
     h('span', null, h('span', { class: 'num' }, worth(item.worth(at))), ' ', h('span', { class: 'quiet' }, share(item.worth(at) / (at.worth || 1)))));
   const blocks = new Map(ranked.map(item => [item, entry(item, points.at(-1))]));
@@ -648,7 +679,7 @@ function tabContents(tab, matches) {
     h('h3', null, shelf, h('span', null, total(list) ? money(total(list)) : '')),
     h('div', { class: 'tiles' }, list.sort((a, b) => a.x - b.x).map(slot => {
       const item = catalog.item(slot.name);
-      return h('div', { class: `tile${tab.layout === 'uniques' ? ' tall' : ''}` }, slotCell(slot), h('span', { class: `name-${item.rarity}` }, item.title), item.price !== null && h('small', null, money(item.price * slot.qty)));
+      return h('div', { class: `tile${tab.layout === 'uniques' ? ' tall' : ''}` }, slotCell(slot), h('span', { class: `name-${item.rarity}`, 'data-item': slot.name }, item.title), item.price !== null && h('small', null, money(item.price * slot.qty)));
     }))))));
 }
 
@@ -704,7 +735,7 @@ function uniques() {
     ui.show === 'missing' && h('p', { class: 'quiet' }, `${plural(list.length, 'unique')} to go${ui.kind ? ` in ${ui.kind}` : ''}. Buying them all would cost about `, money(missingCost), '.'),
     h('div', { class: 'tiles' }, list.slice(0, ui.limit).map(entry => h('div', { class: `tile tall${entry.held.length ? '' : ' missing'}` },
       cell(entry.held[0]?.name ?? entry.full, { qty: entry.held.length, isNew: entry.held.some(slot => fresh(slot.since)) }),
-      h('span', { class: entry.held.length ? 'name-unique' : '' }, entry.name),
+      h('span', { class: entry.held.length ? 'name-unique' : '', 'data-item': entry.held[0]?.name ?? entry.full }, entry.name),
       h('small', null, entry.held.length ? `from ${shortName(entry.held[0].by)}` : money(entry.price))))),
     !list.length && h('p', null, 'Nothing here.'),
     list.length > ui.limit && h('p', null, h('button', { type: 'button', onclick: () => { ui.limit += 120; render(); } }, `Show more (${count(list.length - ui.limit)} left)`)));
@@ -861,11 +892,12 @@ function openBreakdown(row, group = '') {
   const most = Math.max(...[...row.added, ...row.taken].map(([name, delta]) => Math.abs(catalog.value(name, delta))), 1e-9);
   const part = (label, items, total, color) => items.size > 0 && h('tbody', null,
     h('tr', { class: 'sum' }, h('th', { scope: 'rowgroup' }, label), h('td', { class: 'r num' }, `×${count(pieceCount(items))}`), h('td'), h('td', { class: 'r num' }, catalog.exalted !== null && worth(total))),
-    [...items].map(([name, delta]) => ({ name, item: catalog.item(name), qty: Math.abs(delta), worth: Math.abs(catalog.value(name, delta)) }))
+    [...items].map(([name, delta]) => ({ name, delta, item: catalog.item(name), qty: Math.abs(delta), worth: Math.abs(catalog.value(name, delta)) }))
       .sort((a, b) => b.worth - a.worth || b.qty - a.qty)
-      .map(({ name, item, qty, worth: value }) => h('tr', null,
+      .map(({ name, delta, item, qty, worth: value }) => h('tr', null,
         h('td', null, h('button', { type: 'button', class: 'linkish item', onclick: () => openDetail(name) },
-          h('span', { class: `cell ${item.rarity}` }, picture(item)), h('span', null, h('span', { class: `name-${item.rarity}` }, item.title), item.base && h('small', null, item.base),
+          h('span', { class: `cell ${item.rarity}`, 'data-item': name, 'data-delta': String(delta) }, picture(item)),
+          h('span', null, h('span', { class: `name-${item.rarity}`, 'data-item': name, 'data-delta': String(delta) }, item.title), item.base && h('small', null, item.base),
             value > 0 && h('i', { class: 'share', title: `${trim(value / total * 100)}% of everything ${label.toLowerCase()}`, vars: { '--part': percent(value / most), '--fill': color } })))),
         h('td', { class: 'r' }, `×${count(qty)}`),
         item.price === null ? h('td', { class: 'r quiet', colspan: 2 }, 'no known price')
@@ -965,6 +997,23 @@ const find = $('find');
 const found = $('found');
 let picked = -1;
 
+const finder = document.querySelector('.finder');
+const finderButton = $('find-open');
+
+function foldFinder(open) {
+  finder.classList.toggle('open', open);
+  finderButton.setAttribute('aria-expanded', String(open));
+  finderButton.setAttribute('aria-label', open ? 'Close search' : 'Find an item');
+  finderButton.replaceChildren(icon(open ? 'close' : 'search'));
+  if (open) find.focus();
+  else {
+    find.value = '';
+    closeFinder();
+  }
+}
+finderButton.addEventListener('click', () => foldFinder(!finder.classList.contains('open')));
+foldFinder(false);
+
 function closeFinder() {
   found.hidden = true;
   find.setAttribute('aria-expanded', 'false');
@@ -988,7 +1037,7 @@ function search(query, verdict) {
   const held = [...stock].sort((a, b) => starts(a[0]) - starts(b[0]) || app.catalog.value(...[b[0], b[1].qty]) - app.catalog.value(...[a[0], a[1].qty])).slice(0, 25);
   const lower = words.toLowerCase();
   const missing = app.collection.filter(entry => !entry.held.length && entry.full.toLowerCase().includes(lower)).sort((a, b) => starts(a.full) - starts(b.full)).slice(0, 8);
-  const option = (name, note, right) => h('button', { type: 'button', role: 'option', tabindex: -1, 'aria-selected': 'false', onclick: () => { find.value = ''; closeFinder(); openDetail(name); } },
+  const option = (name, note, right) => h('button', { type: 'button', role: 'option', tabindex: -1, 'aria-selected': 'false', onclick: () => { foldFinder(false); openDetail(name); } },
     h('span', { class: `cell mini ${app.catalog.item(name).rarity}` }, picture(app.catalog.item(name))),
     h('span', null, h('span', { class: `name-${app.catalog.item(name).rarity}` }, name), h('small', null, note)), h('span', { class: 'num' }, right));
   const rows = [
@@ -1021,8 +1070,8 @@ function checkCopied(text) {
   const copied = parseCopiedItem(text);
   if (!copied) return false;
   const query = copied.rarity === 'unique' ? copied.title : copied.name;
+  foldFinder(true);
   find.value = query;
-  find.focus();
   search(query, judge(copied));
   return true;
 }
@@ -1031,7 +1080,10 @@ find.addEventListener('input', () => search(find.value));
 find.addEventListener('focus', () => find.value && found.hidden && search(find.value));
 find.addEventListener('keydown', event => {
   const rows = [...found.querySelectorAll('[role=option]')];
-  if (event.key === 'Escape') closeFinder();
+  if (event.key === 'Escape') {
+    foldFinder(false);
+    finderButton.focus();
+  }
   else if (event.key === 'Enter') {
     // Without this, the same key press also presses the first button in the dialog.
     event.preventDefault();
@@ -1045,7 +1097,9 @@ find.addEventListener('keydown', event => {
     find.setAttribute('aria-activedescendant', rows[picked].id);
   }
 });
-document.addEventListener('pointerdown', event => !event.target.closest('.finder') && closeFinder());
+const leaveFinder = target => target && finder.classList.contains('open') && !finder.contains(target) && foldFinder(false);
+document.addEventListener('pointerdown', event => leaveFinder(event.target));
+document.addEventListener('focusin', event => leaveFinder(event.target));
 document.addEventListener('paste', event => {
   if (!app.key || document.body.classList.contains('locked')) return;
   if (checkCopied(event.clipboardData.getData('text'))) event.preventDefault();
@@ -1053,7 +1107,7 @@ document.addEventListener('paste', event => {
 document.addEventListener('keydown', event => {
   if (event.key === '/' && !event.target.matches('input, select, textarea') && !document.querySelector('dialog[open]')) {
     event.preventDefault();
-    find.focus();
+    foldFinder(true);
   }
 });
 
@@ -1176,7 +1230,7 @@ async function load(key) {
     recompute();
     trackVisit();
     document.body.classList.remove('locked');
-    for (const node of [$('main'), document.querySelector('.tabs'), document.querySelector('.finder'), document.querySelector('.member-tools')]) node.hidden = false;
+    for (const node of [$('main'), document.querySelector('.tabs'), finder, document.querySelector('.member-tools')]) node.hidden = false;
     if (params.has('tab')) ui.tab = params.get('tab');
     render();
   } catch (error) {
