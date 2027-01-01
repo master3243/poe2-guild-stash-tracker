@@ -51,6 +51,15 @@ export function parseLog(text) {
   })).sort((a, b) => a.time - b.time || (BigInt(a.id) < BigInt(b.id) ? -1 : 1));
 }
 
+export function parseStash(text) {
+  if (!text.startsWith('{')) return { log: parseLog(text), guildMotto: '' };
+  const { csv, guild_motto: guildMotto = '' } = JSON.parse(text);
+  if (typeof csv !== 'string' || typeof guildMotto !== 'string') {
+    throw new Error('The encrypted stash data has an invalid format.');
+  }
+  return { log: parseLog(csv), guildMotto };
+}
+
 // The log gives the stack size after each change, so replaying it gives the
 // current contents and the size of every change. Unique tabs reuse one slot
 // number for many items, so a slot is only unique together with an item name.

@@ -1,6 +1,6 @@
 import {
-  bestGemLevel, collection, contributions, createCatalog, gemInfo, gemRequirement, netByName, parseCopiedItem, parseLog, replay, sessions, tabLayout, worthSeries,
-} from './model.mjs?v=0.5.17';
+  bestGemLevel, collection, contributions, createCatalog, gemInfo, gemRequirement, netByName, parseCopiedItem, parseStash, replay, sessions, tabLayout, worthSeries,
+} from './model.mjs?v=0.5.17-motto';
 
 const $ = id => document.getElementById(id);
 const DATA_POLL = 60_000;
@@ -146,7 +146,7 @@ async function copy(text, message) {
 
 /* ---------- State ---------- */
 
-const app = { key: null, digest: null, market: null, catalog: createCatalog(null), log: [], events: [], slots: [], since: null };
+const app = { key: null, digest: null, market: null, catalog: createCatalog(null), log: [], events: [], slots: [], since: null, guildMotto: '' };
 const ui = {
   tab: null, stashFilter: '', show: 'missing', kind: '', sort: 'price', limit: 60, level: Number(store.get('level')) || 30,
   who: '', where: '', direction: '', feedFilter: '', feedLimit: 20, period: 'all', from: '', to: '', money: '',
@@ -158,6 +158,9 @@ const watchId = item => (item.rarity === 'unique' ? item.title : item.name);
 const fresh = time => app.since !== null && time > app.since;
 
 function recompute() {
+  const motto = $('guild-motto');
+  motto.textContent = app.guildMotto;
+  motto.hidden = !app.guildMotto;
   app.catalog = createCatalog(app.market);
   Object.assign(app, replay(app.log));
   const { catalog, events, slots } = app;
@@ -1142,7 +1145,7 @@ async function fetchLog(key) {
   const bytes = new Uint8Array(await response.arrayBuffer());
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)).join();
   if (digest === app.digest && key === app.key) return null;
-  return { digest, log: parseLog(await decrypt(bytes, key)) };
+  return { digest, ...parseStash(await decrypt(bytes, key)) };
 }
 
 let attempt = 0;

@@ -21,10 +21,15 @@ export function sha256(bytes) {
   return createHash('sha256').update(bytes).digest('hex');
 }
 
-export function encryptCsv(csv, key) {
+export function packStash(csv, guildMotto = '') {
+  if (typeof guildMotto !== 'string') throw new Error('guild_motto in exported/config.json must be a string.');
+  return Buffer.from(JSON.stringify({ csv, guild_motto: guildMotto }));
+}
+
+export function encryptPayload(payload, key) {
   const nonce = randomBytes(12);
   const cipher = createCipheriv('aes-256-gcm', key, nonce);
-  const compressed = gzipSync(csv);
+  const compressed = gzipSync(payload);
   return Buffer.concat([nonce, cipher.update(compressed), cipher.final(), cipher.getAuthTag()]);
 }
 
@@ -110,8 +115,9 @@ async function main() {
     console.log('Share link saved to exported/share-link.txt.');
     return;
   }
-  const csv = readFileSync(join(output, 'stash.csv'));
-  const sourceSha = sha256(csv);
+  const csv = readFileSync(join(output, 'stash.csv'), 'utf-8');
+  const payload = packStash(csv, config.guild_motto);
+  const sourceSha = sha256(payload);
   const keyId = sha256(key);
   const state = config.publication ?? {};
   if (typeof state !== 'object' || Array.isArray(state)) {
@@ -119,13 +125,13 @@ async function main() {
   }
   config.publication = state;
   if (state.source_sha256 === sourceSha && state.key_id === keyId && state.published) {
-    console.log('CSV unchanged. Upload skipped.');
+    console.log('Stash data unchanged. Upload skipped.');
     return;
   }
 
   if (state.source_sha256 !== sourceSha || state.key_id !== keyId || !existsSync(assetPath) ||
       sha256(readFileSync(assetPath)) !== state.asset_sha256) {
-    const encrypted = encryptCsv(csv, key);
+    const encrypted = encryptPayload(payload, key);
     save(assetPath, encrypted);
     Object.assign(state, { source_sha256: sourceSha, key_id: keyId, asset_sha256: sha256(encrypted), published: false });
     saveConfig(config);
