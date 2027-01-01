@@ -1,6 +1,6 @@
 import {
   bestGemLevel, collection, contributions, createCatalog, gemInfo, gemRequirement, netByName, parseCopiedItem, parseLog, replay, sessions, tabLayout, worthSeries,
-} from './model.mjs?v=0.5.13';
+} from './model.mjs?v=0.5.14';
 
 const $ = id => document.getElementById(id);
 const DATA_POLL = 60_000;
@@ -446,7 +446,7 @@ function worthLayers(points) {
 function worthChart() {
   const points = [...app.series, { ...app.series.at(-1), time: Math.max(Date.now(), app.series.at(-1).time), worth: app.worth }];
   const layers = worthLayers(points);
-  const key = item => h('span', { class: 'key' }, h('i', { vars: { '--fill': item.color } }), item.label);
+  const key = item => h('span', { class: 'key' }, h('i'), item.label);
   const peak = Math.max(...points.map(point => point.worth), 1e-9);
   const unit = peak >= 1 ? 1 : app.catalog.exalted;
   const graph = svg('svg', { role: 'img', 'aria-label': `Stash value from ${day(points[0].time)} to now, at today’s prices, split by who put it in. It ends at ${moneyText(app.worth)}.`, tabindex: 0 });
@@ -504,8 +504,9 @@ function worthChart() {
   const ranked = [...layers].sort((a, b) => b.worth(points.at(-1)) - a.worth(points.at(-1)));
   const legend = h('ul', { class: 'legend' });
   const share = part => (part > 0 && part < 0.01 ? 'under 1%' : `${Math.round(part * 100)}%`);
-  const drawLegend = at => legend.replaceChildren(...ranked.map(item => h('li', null, key(item),
-    h('span', { class: 'num' }, worth(item.worth(at))), h('span', { class: 'quiet' }, share(item.worth(at) / (at.worth || 1))))));
+  const entry = (item, at) => h('li', { vars: { '--fill': item.color } }, key(item),
+    h('span', null, h('span', { class: 'num' }, worth(item.worth(at))), ' ', h('span', { class: 'quiet' }, share(item.worth(at) / (at.worth || 1)))));
+  const drawLegend = at => legend.replaceChildren(...ranked.map(item => entry(item, at)));
   drawLegend(points.at(-1));
 
   let cursor = points.length - 1;
@@ -542,10 +543,14 @@ function worthChart() {
   const days = new Map(app.series.map(item => [day(item.time), item]));
   return h('div', null, h('p', { class: 'quiet' }, 'Value over time in', orb(unit === 1 ? 'div' : 'ex'), ' at today’s prices, by who put it in'), box,
     legend,
-    h('details', null, h('summary', null, 'Show by day'), h('div', { class: 'scroll' }, h('table', { class: 'rows' },
-      h('thead', null, h('tr', null, h('th', null, 'Day'), h('th', { class: 'r' }, 'Total'), layers.map(item => h('th', { class: 'r' }, item.label)))),
-      h('tbody', null, [...days].reverse().slice(0, 30).map(([name, point]) => h('tr', null, h('td', null, name), h('td', { class: 'r num' }, money(point.worth)),
-        layers.map(item => h('td', { class: 'r' }, worth(item.worth(point)))))))))));
+    h('details', null, h('summary', null, 'Show by day'), h('ul', { class: 'days' }, [...days].reverse().slice(0, 30).map(([name, at]) => {
+      const present = layers.filter(item => item.worth(at)).sort((a, b) => b.worth(at) - a.worth(at));
+      return h('li', null,
+        h('p', null, h('span', null, name), h('span', { class: 'num' }, worth(at.worth))),
+        h('div', { class: 'split', 'aria-hidden': 'true' }, present.map(item => h('i', {
+          title: `${item.label}, ${share(item.worth(at) / at.worth)}`, vars: { '--fill': item.color, '--part': String(item.worth(at) / at.worth) } }))),
+        h('ul', null, present.map(item => entry(item, at))));
+    }))));
 }
 
 /* ---------- Stash ---------- */
