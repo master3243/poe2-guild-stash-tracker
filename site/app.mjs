@@ -1,6 +1,6 @@
 import {
   bestGemLevel, classWeapons, collection, contributions, createCatalog, gearGroup, gemInfo, gemRequirement, netByName, ownership, parseCopiedItem, parseStash, replay, sessions, suits, tabLayout,
-} from './model.mjs?v=0.5.41';
+} from './model.mjs?v=0.5.42';
 
 const $ = id => document.getElementById(id);
 const DATA_POLL = 60_000;
@@ -137,9 +137,9 @@ const moneyText = divine => amount(divine).join(' ');
 
 // A short note in the corner. One with something to open has a heading and a
 // worth, opens wherever it is clicked, and stays longer. It waits while pointed at.
-function toast(text, { open, head, price = 0 } = {}) {
+function toast(text, { open, head, price = 0, missed } = {}) {
   let timer;
-  const leave = () => { timer = setTimeout(() => note.remove(), open ? 25_000 : 7000); };
+  const leave = () => { timer = setTimeout(() => { if (note.isConnected) missed?.(); note.remove(); }, open ? 25_000 : 7000); };
   const close = () => { clearTimeout(timer); note.remove(); };
   const note = h('div', { class: `note${open ? ' opens' : ''}`, onpointerenter: () => clearTimeout(timer), onpointerleave: () => { clearTimeout(timer); leave(); },
     onclick: open && (() => { if (note.isConnected) { close(); open(); } }) },
@@ -1519,6 +1519,7 @@ async function refresh() {
       Object.assign(app, data);
       recompute();
       announce(app.events.filter(event => !known.has(event.id) && event.who !== me));
+      drawLatest?.();
       changed = true;
     } else if (changed) recompute();
     trackVisit();
@@ -1529,6 +1530,36 @@ async function refresh() {
     // Keep showing the last good copy and try again at the next poll.
   }
 }
+
+// The clock in the corner keeps what the pop-ups showed: it counts the ones that
+// left by themselves, and opens the latest visits from any page.
+let missed = 0;
+let drawLatest = null;
+function countMissed(number) {
+  missed = number;
+  $('clock').replaceChildren(icon('history'), missed ? h('span', { class: 'missed' }, String(missed)) : '');
+  $('clock').setAttribute('aria-label', `Recent activity${missed ? `, ${missed} missed` : ''}`);
+}
+countMissed(0);
+$('clock').addEventListener('click', () => {
+  hideTip();
+  countMissed(0);
+  $('toasts').replaceChildren();
+  const dialog = $('breakdown');
+  const list = h('div', { class: 'body update' });
+  let limit = 10;
+  drawLatest = () => {
+    const left = app.sessions.length - limit;
+    list.replaceChildren(...app.sessions.slice(0, limit).map(session => haul(session, { max: 10 })),
+      left > 0 ? h('button', { type: 'button', class: 'more', onclick: () => { limit += 10; drawLatest(); } }, `See more (${count(left)} left)`) : '',
+      h('p', null, h('a', { href: link({ view: 'activity' }), onclick: () => dialog.close() }, 'All activity')));
+  };
+  drawLatest();
+  dialog.replaceChildren(closeButton(dialog), h('header', null, h('h2', null, 'Recent activity')), list);
+  dialog.addEventListener('close', () => { drawLatest = null; }, { once: true });
+  dialog.showModal();
+  dialog.scrollTop = 0;
+});
 
 // What one member did in an update, in a window over the page.
 function openUpdate(events) {
@@ -1549,7 +1580,7 @@ function announce(events) {
     const net = netByName(own);
     const added = [...net].filter(([, delta]) => delta > 0).sort((a, b) => app.catalog.value(...b) - app.catalog.value(...a));
     if (added.length) toast([added.slice(0, 3).map(gift), added.length > 3 && h('span', { class: 'quiet' }, `and ${added.length - 3} more`)],
-      { open: () => openUpdate(own), head: person(who), price: added.reduce((sum, [name, delta]) => sum + app.catalog.value(name, delta), 0) });
+      { open: () => openUpdate(own), head: person(who), price: added.reduce((sum, [name, delta]) => sum + app.catalog.value(name, delta), 0), missed: () => countMissed(missed + 1) });
   }
   const arrived = events.filter(event => event.delta > 0 && watched.has(watchId(app.catalog.item(event.name))));
   for (const event of arrived) toast([gift([event.name, event.delta]), h('span', { class: 'quiet' }, `in ${event.tab}`)],
