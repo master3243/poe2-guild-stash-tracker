@@ -217,6 +217,7 @@ dialog .body li { display: flex; justify-content: space-between; gap: 1rem; padd
 .rows th { text-align: left; font-weight: 400; color: var(--dim); padding: 0 0.4rem 0.35rem; }
 .rows td { border-top: 1px solid #292218; padding: 0.3rem 0.4rem; vertical-align: middle; }
 .rows .r { text-align: right; }
+.rows tr[data-item] { cursor: pointer; } .rows tr[data-item]:hover { background: #d9b36c17; }
 .rows .item { display: flex; align-items: center; gap: 0.65rem; }
 .rows .cell, .mini { width: 2.5rem; }
 .scroll { overflow-x: auto; }

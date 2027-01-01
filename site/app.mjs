@@ -1,6 +1,6 @@
 import {
   bestGemLevel, collection, contributions, createCatalog, gemInfo, gemRequirement, netByName, ownership, parseCopiedItem, parseStash, replay, sessions, tabLayout,
-} from './model.mjs?v=0.5.20';
+} from './model.mjs?v=0.5.21';
 
 const $ = id => document.getElementById(id);
 const DATA_POLL = 60_000;
@@ -242,11 +242,16 @@ function giverList(item, stock) {
 }
 
 // With a delta, the card is about that movement and not about what the stash holds.
-function card(name, delta = 0) {
+function card(name, delta = 0, lines = Infinity) {
   const item = app.catalog.item(name);
   const stock = app.slots.filter(slot => watchId(app.catalog.item(slot.name)) === watchId(item));
   const total = stock.reduce((sum, slot) => sum + slot.qty, 0);
-  const block = (lines, type) => lines.length > 0 && h('section', { class: type }, lines.map(line => h('div', null, line)));
+  // A few extra lines are shown rather than hidden behind "and 1 more".
+  const block = (list, type) => {
+    const shown = list.length > lines + 3 ? lines : list.length;
+    return shown > 0 && h('section', { class: type }, list.slice(0, shown).map(line => h('div', null, line)),
+      shown < list.length && h('div', { class: 'quiet' }, `and ${list.length - shown} more, click to see them`));
+  };
   return h('div', { class: `card ${item.rarity}` },
     h('header', null, h('span', null, item.title), item.base && h('span', null, item.base)),
     h('section', { class: 'quiet' }, item.kind, item.properties.map(line => h('div', null, line)), item.level > 1 && h('div', null, `Requires level ${item.level}`)),
@@ -315,18 +320,30 @@ function toggleWatch(id) {
 /* ---------- Hover tooltip ---------- */
 
 const tip = $('tip');
+let tipFor = null;
 function hideTip() {
+  tipFor = null;
   if (tip.matches(':popover-open')) tip.hidePopover();
 }
 function showTip(target) {
-  tip.replaceChildren(card(target.dataset.item, Number(target.dataset.delta ?? 0)));
+  // A table row counts as a whole, wherever in it the pointer is.
+  target = target.closest('tr[data-item]') ?? target;
+  if (target === tipFor) return;
+  tip.replaceChildren(card(target.dataset.item, Number(target.dataset.delta ?? 0), 10));
   // As a popover it also shows above an open window. Reopening it puts it on top.
   hideTip();
+  tipFor = target;
   tip.showPopover();
   const box = target.getBoundingClientRect();
-  const left = box.right + 10 + tip.offsetWidth < innerWidth ? box.right + 10 : Math.max(8, box.left - tip.offsetWidth - 10);
-  const top = Math.min(Math.max(8, box.top - 20), Math.max(8, innerHeight - tip.offsetHeight - 8));
-  tip.style.transform = `translate(${Math.round(left)}px, ${Math.round(top)}px)`;
+  const right = box.right + 10;
+  const left = box.left - tip.offsetWidth - 10;
+  const beside = right + tip.offsetWidth < innerWidth || left >= 8;
+  const x = right + tip.offsetWidth < innerWidth ? right : beside ? left : Math.max(8, Math.min(box.left, innerWidth - tip.offsetWidth - 8));
+  // With no room on either side it goes under the target, or over it if there is more room there.
+  const below = box.bottom + 6 + tip.offsetHeight <= innerHeight || innerHeight - box.bottom > box.top;
+  const want = beside ? box.top - 20 : below ? box.bottom + 6 : box.top - tip.offsetHeight - 6;
+  const y = Math.max(8, Math.min(want, innerHeight - tip.offsetHeight - 8));
+  tip.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
 }
 document.addEventListener('pointerover', event => {
   if (event.pointerType === 'touch') return;
@@ -334,7 +351,7 @@ document.addEventListener('pointerover', event => {
   if (target) showTip(target);
   else hideTip();
 });
-document.addEventListener('focusin', event => event.target.matches('[data-item]:focus-visible') ? showTip(event.target) : hideTip());
+document.addEventListener('focusin', event => event.target.matches(':is([data-item], tr[data-item] button):focus-visible') ? showTip(event.target) : hideTip());
 addEventListener('scroll', hideTip, { passive: true, capture: true });
 
 /* ---------- Shared pieces ---------- */
@@ -434,8 +451,8 @@ function overview() {
           h('div', { class: 'head' }, h('h2', null, 'Most valuable right now'), h('p', { class: 'quiet' }, 'Price change is over 7 days')),
           h('table', { class: 'rows' },
             h('thead', null, h('tr', null, h('th', null, 'Item'), h('th', { class: 'r wide-only' }, 'Each'), h('th', { class: 'r' }, 'Total'), h('th', { class: 'r' }, '7 days'))),
-            h('tbody', null, top.map(row => h('tr', null,
-              h('td', null, h('div', { class: 'item' }, cell(row.name, { qty: row.qty }), h('button', { type: 'button', class: `linkish name-${row.item.rarity}`, 'data-item': row.name, onclick: () => openDetail(row.name) }, row.item.title))),
+            h('tbody', null, top.map(row => h('tr', { 'data-item': row.name, onclick: event => event.target.closest('button') || openDetail(row.name) },
+              h('td', null, h('div', { class: 'item' }, cell(row.name, { qty: row.qty }), h('button', { type: 'button', class: `linkish name-${row.item.rarity}`, onclick: () => openDetail(row.name) }, row.item.title))),
               h('td', { class: 'r quiet wide-only' }, money(row.item.price)), h('td', { class: 'r num' }, money(row.worth)), h('td', { class: 'r' }, trendText(row.item.trend)))))))),
       h('div', { class: 'stackup' },
         h('section', { class: 'panel' },
