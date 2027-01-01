@@ -1,6 +1,6 @@
 import {
   bestGemLevel, classWeapons, collection, contributions, createCatalog, gearGroup, gemInfo, gemRequirement, netByName, ownership, parseCopiedItem, parseStash, replay, sessions, suits, tabLayout,
-} from './model.mjs?v=0.5.39';
+} from './model.mjs?v=0.5.40';
 
 const $ = id => document.getElementById(id);
 const DATA_POLL = 60_000;
@@ -125,6 +125,7 @@ function amount(divine, signed = false) {
   const size = Math.abs(divine);
   const exalted = size * (app.catalog.exalted ?? 0);
   const text = size >= 1 ? trim(size) : exalted >= 0.1 ? trim(exalted) : 'under 0.1';
+  if (signed && text === 'under 0.1') return ['<0.1', 'ex'];
   return [`${divine < 0 ? '−' : signed ? '+' : ''}${text}`, size >= 1 ? 'div' : 'ex'];
 }
 function money(divine, signed) {
@@ -389,13 +390,15 @@ function strip(items, max) {
 // Cards that were clicked open stay open when the list is drawn again.
 const openVisits = new Set();
 
-// Green, red and gold bubbles for what went in, what went out, and its worth.
-function bubbles(net) {
+// Red, green and gold bubbles for what went out, what went in, and its worth.
+// In columns, one that is missing leaves its place empty, so the cards line up.
+function bubbles(net, columns = false) {
+  const gap = type => columns && h('span', { class: `moved ${type}`, 'aria-hidden': 'true' });
   const sum = sign => net.reduce((total, [, delta]) => total + Math.max(0, delta * sign), 0);
   const [added, taken] = [sum(1), sum(-1)];
   const value = net.reduce((total, [name, delta]) => total + app.catalog.value(name, delta), 0);
-  return [added > 0 && moved(added), taken > 0 && moved(-taken),
-    value !== 0 && h('span', { class: 'moved price', title: `${value > 0 ? 'Added' : 'Took out'} this much, at today’s prices` }, money(value, true))];
+  return [taken > 0 && moved(-taken), added > 0 ? moved(added) : gap('gap'),
+    value === 0 ? gap('price gap') : h('span', { class: 'moved price', title: `${value > 0 ? 'Added' : 'Took out'} this much, at today’s prices` }, money(value, true))];
 }
 
 // One visit to the stash. Clicking it shows which tabs were used.
@@ -432,7 +435,7 @@ function haul(session, { max = 12, glow, opened = false } = {}) {
   } },
     h('div', { class: 'line' },
       h('p', null, person(session.who), isNew && h('span', { class: 'new-tag', title: 'Since your last visit' }, 'New')),
-      h('p', { class: 'bubbles' }, items.length ? bubbles(items) : h('span', { class: 'moved when' }, session.events.some(event => !event.known) ? 'changed stacks' : 'tidied up'),
+      h('p', { class: 'bubbles' }, items.length ? bubbles(items, true) : h('span', { class: 'moved when' }, session.events.some(event => !event.known) ? 'changed stacks' : 'tidied up'),
         h('time', { class: 'moved when', title: new Date(session.end).toLocaleString() }, ago(session.end))),
       arrow),
     items.length > 0 && cells(items), extra);
