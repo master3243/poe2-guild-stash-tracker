@@ -53,6 +53,26 @@ test('a stack older than the log has an unknown change', () => {
   assert.equal(worthSeries(events, slots, createCatalog(market).value).at(-1).worth, 0.6);
 });
 
+test('worth is split by who put things in', () => {
+  const { value } = createCatalog(market);
+  const split = (...rows) => {
+    const { events, slots } = replay(read(...rows));
+    return worthSeries(events, slots, value).map(point => {
+      assert.ok(Math.abs(point.worth - [...point.parts.values()].reduce((sum, worth) => sum + worth, 0)) < 1e-9);
+      return Object.fromEntries([...point.parts].map(([who, worth]) => [who, Math.round(worth * 1000) / 1000]));
+    });
+  };
+  const given = [row(0, 'a', 'added', 'T', '6× Divine Orb'), row(1, 'b', 'added', 'T', '2× Divine Orb', 1)];
+  // c takes 4 of the 8 from a and b alike, and returning them much later undoes it.
+  assert.deepEqual(split(...given, row(2, 'c', 'modified', 'T', '2× Divine Orb'), row(900, 'c', 'modified', 'T', '7× Divine Orb')),
+    [{ a: 6 }, { a: 6, b: 2 }, { a: 3, b: 1 }, { a: 6, b: 2, c: 1 }]);
+  // b takes their own share first.
+  assert.deepEqual(split(...given, row(2, 'b', 'modified', 'T', '4× Divine Orb')).at(-1), { a: 6, b: 0 });
+  // Stock from before the log belongs to nobody.
+  assert.deepEqual(split(row(0, 'a', 'removed', 'T', '3× Divine Orb'), row(1, 'a', 'modified', 'T', '4× Divine Orb', 1), row(2, 'a', 'modified', 'T', '6× Divine Orb', 1)),
+    [{ '': 4 }, { '': 4 }, { '': 6 }]);
+});
+
 test('unique tabs share slot numbers', () => {
   const { slots } = replay(read(row(0, 'a', 'added', 'U', 'Dusk Old Boots'), row(1, 'a', 'added', 'U', 'Dawn Iron Ring')));
   assert.equal(slots.length, 2);

@@ -1,6 +1,6 @@
 import {
   bestGemLevel, collection, contributions, createCatalog, gemInfo, gemRequirement, netByName, parseCopiedItem, parseLog, replay, sessions, tabLayout, worthSeries,
-} from './model.mjs?v=0.5.10';
+} from './model.mjs?v=0.5.11';
 
 const $ = id => document.getElementById(id);
 const DATA_POLL = 60_000;
@@ -425,11 +425,27 @@ function watchPanel() {
       : h('p', { class: 'quiet' }, 'Open any item and choose “Watch for this”. It will be listed here, and you’ll see when a guildmate drops one in. Only you see your list.'));
 }
 
+// One layer of the chart for each member, in the order their colors were checked side by side.
+function worthLayers(points) {
+  const order = [...new Set(app.events.map(event => event.who))];
+  const shown = order.slice(0, memberColors.length);
+  const rest = order.slice(memberColors.length);
+  const layer = (label, color, ...who) => ({ label, color, worth: point => {
+    const sum = who.reduce((total, name) => total + (point.parts.get(name) ?? 0), 0);
+    // Rounding leaves specks behind when a share runs out.
+    return sum > 1e-6 ? sum : 0;
+  } });
+  return [layer('Before the log', '#6b6252', ''), ...shown.map((who, index) => layer(shortName(who), memberColors[index], who)), layer('Others', '#a39a86', ...rest)]
+    .filter(item => points.some(item.worth));
+}
+
 function worthChart() {
-  const points = [...app.series, { time: Math.max(Date.now(), app.series.at(-1).time), worth: app.worth }];
+  const points = [...app.series, { ...app.series.at(-1), time: Math.max(Date.now(), app.series.at(-1).time), worth: app.worth }];
+  const layers = worthLayers(points);
+  const key = item => h('span', { class: 'key' }, h('i', { vars: { '--fill': item.color } }), item.label);
   const peak = Math.max(...points.map(point => point.worth), 1e-9);
   const unit = peak >= 1 ? 1 : app.catalog.exalted;
-  const graph = svg('svg', { role: 'img', 'aria-label': `Stash value from ${day(points[0].time)} to now, at today’s prices. It ends at ${moneyText(app.worth)}.`, tabindex: 0 });
+  const graph = svg('svg', { role: 'img', 'aria-label': `Stash value from ${day(points[0].time)} to now, at today’s prices, split by who put it in. It ends at ${moneyText(app.worth)}.`, tabindex: 0 });
   const readout = h('output', { hidden: true });
   const box = h('figure', { class: 'chart' }, graph, readout);
   box.style.margin = '0';
@@ -461,10 +477,32 @@ function worthChart() {
     midnights.filter((time, index) => index % every === 0 && x(time) < width - 75 && x(time) > pad.left + 10)
       .forEach(time => parts.push(text({ x: x(time), y: height - 5 }, day(time), { 'text-anchor': 'middle' })));
     parts.push(text({ x: width - pad.right, y: height - 5 }, 'Now', { 'text-anchor': 'end' }));
-    parts.push(svg('path', { class: 'area', d: `${path}V${y(0)}Z` }), svg('path', { class: 'line', d: path }));
+    const floor = points.map(() => 0);
+    for (const item of layers) {
+      // Along the top of the layer, then back along the top of the one below it.
+      let back = '';
+      let edge = '';
+      points.forEach((point, index) => {
+        const [left, right] = [x(point.time), x(points[index + 1]?.time ?? point.time)].map(value => value.toFixed(1));
+        const low = y(floor[index]).toFixed(1);
+        floor[index] += item.worth(point);
+        edge += `${index ? 'L' : 'M'}${left} ${y(floor[index]).toFixed(1)}H${right}`;
+        back = `L${right} ${low}H${left}${back}`;
+      });
+      parts.push(svg('path', { class: 'layer', d: `${edge}${back}Z`, fill: item.color }));
+    }
+    parts.push(svg('path', { class: 'line', d: path }));
     graph.setAttribute('viewBox', `0 0 ${width} ${height}`);
     graph.replaceChildren(...parts);
   }
+
+  // Each member's part at the moment pointed at, or now. The order stays put while the numbers change.
+  const ranked = [...layers].sort((a, b) => b.worth(points.at(-1)) - a.worth(points.at(-1)));
+  const legend = h('ul', { class: 'legend' });
+  const share = part => (part > 0 && part < 0.01 ? 'under 1%' : `${Math.round(part * 100)}%`);
+  const drawLegend = at => legend.replaceChildren(...ranked.map(item => h('li', null, key(item),
+    h('span', { class: 'num' }, worth(item.worth(at))), h('span', { class: 'quiet' }, share(item.worth(at) / (at.worth || 1))))));
+  drawLegend(points.at(-1));
 
   let cursor = points.length - 1;
   function point(index) {
@@ -473,11 +511,14 @@ function worthChart() {
     const at = points[cursor];
     graph.append(svg('line', { class: 'hair', x1: x(at.time), x2: x(at.time), y1: pad.top, y2: height - pad.bottom }), svg('circle', { class: 'dot', cx: x(at.time), cy: y(at.worth), r: 5 }));
     readout.replaceChildren(h('b', null, money(at.worth)), moment(at.time));
+    drawLegend(at);
     readout.hidden = false;
-    readout.style.transform = `translate(${Math.max(0, Math.min(box.clientWidth - readout.offsetWidth, x(at.time) - readout.offsetWidth - 12))}px, 0)`;
+    const beside = x(at.time) - readout.offsetWidth - 12;
+    readout.style.transform = `translate(${Math.max(0, Math.min(box.clientWidth - readout.offsetWidth, beside < 0 ? x(at.time) + 12 : beside))}px, 0)`;
   }
   const leave = () => {
     readout.hidden = true;
+    drawLegend(points.at(-1));
     graph.querySelectorAll('.hair, .dot').forEach(node => node.remove());
   };
   graph.addEventListener('pointermove', event => {
@@ -494,9 +535,13 @@ function worthChart() {
   });
   new ResizeObserver(draw).observe(box);
 
-  const days = new Map(app.series.map(item => [day(item.time), item.worth]));
-  return h('div', null, h('p', { class: 'quiet' }, 'Value over time in', orb(unit === 1 ? 'div' : 'ex'), ' at today’s prices'), box,
-    h('details', null, h('summary', null, 'Show by day'), h('table', { class: 'rows' }, h('tbody', null, [...days].reverse().slice(0, 30).map(([name, worth]) => h('tr', null, h('td', null, name), h('td', { class: 'r num' }, money(worth))))))));
+  const days = new Map(app.series.map(item => [day(item.time), item]));
+  return h('div', null, h('p', { class: 'quiet' }, 'Value over time in', orb(unit === 1 ? 'div' : 'ex'), ' at today’s prices, by who put it in'), box,
+    legend,
+    h('details', null, h('summary', null, 'Show by day'), h('div', { class: 'scroll' }, h('table', { class: 'rows' },
+      h('thead', null, h('tr', null, h('th', null, 'Day'), h('th', { class: 'r' }, 'Total'), layers.map(item => h('th', { class: 'r' }, item.label)))),
+      h('tbody', null, [...days].reverse().slice(0, 30).map(([name, point]) => h('tr', null, h('td', null, name), h('td', { class: 'r num' }, money(point.worth)),
+        layers.map(item => h('td', { class: 'r' }, worth(item.worth(point)))))))))));
 }
 
 /* ---------- Stash ---------- */

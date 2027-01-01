@@ -240,15 +240,53 @@ export function createCatalog(market) {
   return { exalted, byName, item, league: market?.league ?? null, value: (name, qty = 1) => qty * (item(name).price ?? 0) };
 }
 
-// Stash worth after each movement, at today's prices.
+// Stash worth after each movement, at today's prices, with `parts` splitting it
+// by who put the contents in. What was there before the log began is under ''.
+// Members take their own share of an item first, then an even cut of everyone
+// else's. Putting that item back later restores the shares it came from.
 export function worthSeries(events, slots, value) {
-  const now = slots.reduce((sum, slot) => sum + value(slot.name, slot.qty), 0);
-  let running = now - events.reduce((sum, event) => sum + value(event.name, event.delta), 0);
+  const pools = new Map();
+  const owed = new Map();
+  const worths = new Map();
+  const at = (map, key) => map.get(key) ?? map.set(key, new Map()).get(key);
+  const move = (name, who, qty) => {
+    at(pools, name).set(who, (at(pools, name).get(who) ?? 0) + qty);
+    worths.set(who, (worths.get(who) ?? 0) + value(name, qty));
+  };
+  const start = new Map();
+  for (const slot of slots) start.set(slot.name, (start.get(slot.name) ?? 0) + slot.qty);
+  for (const event of events) start.set(event.name, (start.get(event.name) ?? 0) - event.delta);
+  for (const [name, qty] of start) if (qty > 0) move(name, '', qty);
+
   const points = [];
-  for (const event of events) {
-    running += value(event.name, event.delta);
-    if (points.at(-1)?.time === event.time) points.at(-1).worth = running;
-    else points.push({ time: event.time, worth: running });
+  for (const { who, name, delta, time } of events) {
+    const pool = at(pools, name);
+    const debts = at(owed, JSON.stringify([who, name]));
+    let left = Math.abs(delta);
+    if (delta > 0) {
+      for (const [giver, qty] of debts) {
+        const back = Math.min(left, qty);
+        move(name, giver, back);
+        debts.set(giver, qty - back);
+        left -= back;
+      }
+      if (left) move(name, who, left);
+    } else if (delta < 0) {
+      const own = Math.min(left, pool.get(who) ?? 0);
+      if (own) move(name, who, -own);
+      left -= own;
+      const others = [...pool].filter(([giver, qty]) => giver !== who && qty > 0);
+      const total = others.reduce((sum, [, qty]) => sum + qty, 0);
+      if (left) for (const [giver, qty] of others) {
+        const cut = qty * Math.min(1, left / total);
+        move(name, giver, -cut);
+        debts.set(giver, (debts.get(giver) ?? 0) + cut);
+      }
+    }
+    const parts = new Map(worths);
+    const point = { time, worth: [...parts.values()].reduce((sum, worth) => sum + worth, 0), parts };
+    if (points.at(-1)?.time === time) points[points.length - 1] = point;
+    else points.push(point);
   }
   return points;
 }
