@@ -1,6 +1,6 @@
 import {
   bestGemLevel, collection, contributions, createCatalog, gemInfo, gemRequirement, netByName, parseCopiedItem, parseLog, replay, sessions, tabLayout, worthSeries,
-} from './model.mjs?v=0.5.3';
+} from './model.mjs?v=0.5.4';
 
 const $ = id => document.getElementById(id);
 const DATA_POLL = 60_000;
@@ -30,6 +30,15 @@ function svg(tag, attributes, ...children) {
   node.append(...children);
   return node;
 }
+
+const icons = {
+  out: 'M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5',
+  clipboard: 'M9 3h6v4H9zM15 5h3a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h3',
+  eye: 'M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12zM15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0z',
+  eyeOff: 'M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12zM4 20 20 4',
+  chart: 'M3 21h18M6 17v-5M12 17V4M18 17V9',
+};
+const icon = name => svg('svg', { class: 'icon', viewBox: '0 0 24 24', 'aria-hidden': 'true' }, svg('path', { d: icons[name] }));
 
 const keyName = 'poe2-guild-stash-tracker:';
 const stores = ['localStorage', 'sessionStorage'];
@@ -228,7 +237,7 @@ function openDetail(name) {
   const held = app.slots.filter(same);
   const past = app.events.filter(event => same(event) && (event.delta || !event.known)).reverse();
   const watch = h('button', { type: 'button', onclick: () => { toggleWatch(id); label(); } });
-  const label = () => { watch.textContent = watched.has(id) ? 'Stop watching' : 'Watch for this'; };
+  const label = () => { watch.replaceChildren(...(watched.has(id) ? [icon('eyeOff'), 'Stop watching'] : [icon('eye'), 'Watch for this'])); };
   label();
   const dialog = $('detail');
   dialog.replaceChildren(
@@ -238,9 +247,9 @@ function openDetail(name) {
     h('div', { class: 'body' },
       h('div', { class: 'actions' },
         watch,
-        h('button', { type: 'button', onclick: () => copy(`"${item.title}"`, 'Copied. Paste it into the stash search box in the game.') }, 'Copy in-game search'),
-        item.page && h('a', { class: 'button', href: item.page, target: '_blank', rel: 'noopener noreferrer', title: 'Open this item on poe.ninja' }, 'Price'),
-        h('a', { class: 'button', title: 'Open this item on PoE2DB', href: `https://poe2db.tw/us/${encodeURIComponent(item.title.replace(/ \(.*\)$/, '').replaceAll(' ', '_'))}`, target: '_blank', rel: 'noopener noreferrer' }, 'PoE2DB')),
+        h('button', { type: 'button', onclick: () => copy(`"${item.title}"`, 'Copied. Paste it into the stash search box in the game.') }, icon('clipboard'), 'Copy in-game search'),
+        item.page && h('a', { class: 'button', href: item.page, target: '_blank', rel: 'noopener noreferrer', title: 'Open this item on poe.ninja' }, 'Price', icon('out')),
+        h('a', { class: 'button', title: 'Open this item on PoE2DB', href: `https://poe2db.tw/us/${encodeURIComponent(item.title.replace(/ \(.*\)$/, '').replaceAll(' ', '_'))}`, target: '_blank', rel: 'noopener noreferrer' }, 'PoE2DB', icon('out'))),
       held.length > 0 && h('div', null, h('h3', null, 'Where it is'), h('ul', null, held.slice(0, 12).map(slot => h('li', null,
         h('button', { type: 'button', class: 'linkish', onclick: () => { dialog.close(); ui.stashFilter = item.title; go({ view: 'stash', tab: slot.tab }); } }, `${slot.tab}${slot.qty > 1 ? ` ×${count(slot.qty)}` : ''}`),
         h('span', { class: 'quiet' }, `from ${shortName(slot.by)}, ${moment(slot.since)}`))))),
@@ -337,7 +346,7 @@ const percent = value => `${Math.max(0, Math.min(100, value * 100)).toFixed(1)}%
 /* ---------- Overview ---------- */
 
 function overview() {
-  const { catalog, slots, members, events } = app;
+  const { catalog, slots, events } = app;
   const priced = catalog.exalted !== null;
   const arrivals = sessions(events.filter(event => event.who !== me && fresh(event.time)));
   const groups = new Map();
@@ -364,8 +373,9 @@ function overview() {
           priced && app.worth >= 1 && [h('dt', null, 'In exalted'), h('dd', null, h('span', { class: 'money' }, count(Math.round(app.worth * catalog.exalted)), orb('ex')))],
           h('dt', null, 'Holding'), h('dd', null, `${plural(slots.length, 'stack')} in ${plural(app.tabs.length, 'tab')}`),
           Math.abs(grown) * (catalog.exalted ?? 0) >= 0.1 && [h('dt', null, 'Since last visit'), h('dd', { class: grown > 0 ? 'up' : 'down' }, money(grown, true))],
-          priced && [h('dt', null, h('span', { class: 'money' }, '1', orb('div'))), h('dd', null, h('span', { class: 'money' }, count(Math.round(catalog.exalted)), orb('ex')))])),
+          priced && [h('dt', null, 'Exchange rate'), h('dd', { class: 'rate' }, h('span', { class: 'money' }, '1', orb('div')), ' = ', h('span', { class: 'money' }, count(Math.round(catalog.exalted)), orb('ex')))])),
       priced && app.series.length > 1 ? worthChart() : null),
+    honours(),
     h('div', { class: 'columns' },
       h('div', { class: 'stackup' },
         h('section', { class: 'panel' },
@@ -388,14 +398,6 @@ function overview() {
             easy.length > 0 && [h('p', { class: 'quiet' }, 'Cheapest ones still missing'), h('div', { class: 'cells' }, easy.map(entry => cell(entry.full)))],
           ] : h('p', { class: 'quiet' }, 'The unique list could not be loaded.')),
         watchPanel(),
-        h('section', { class: 'panel' },
-          h('div', { class: 'head' }, h('h2', null, 'Members'), h('a', { href: link({ view: 'contributions' }) }, 'Contributions')),
-          priced && h('p', { class: 'quiet' }, 'Value added minus value taken, at today’s prices'),
-          h('ul', { class: 'bars' }, members.map(member => h('li', null, h('button', { type: 'button', class: 'bar-row', onclick: () => { ui.who = member.who; go({ view: 'activity' }); } },
-            h('div', { class: 'line' }, person(member.who), h('span', { class: 'num' }, priced ? money(member.worth) : '')),
-            h('i', { vars: { '--part': percent(member.worth / Math.max(...members.map(other => other.worth), 1e-9)), '--fill': member.color } }),
-            h('small', null, `${plural(member.uniques, 'unique')} in the stash, last here ${ago(member.last)}`))))),
-          h('div', { class: 'filters' }, select('I am', me, [['', 'choose yourself'], ...members.map(member => [member.who, shortName(member.who)])], value => { me = value; store.set('me', value); render(); }))),
         wealth.length > 0 && h('section', { class: 'panel' },
           h('h2', null, 'Where the value is'),
           h('ul', { class: 'bars' }, wealth.map(([group, worth]) => h('li', null,
@@ -682,35 +684,70 @@ function activity() {
 /* ---------- Contributions ---------- */
 
 const periods = { day: ['24 hours', 1], week: ['7 days', 7], month: ['30 days', 30], all: ['All time', Infinity] };
+const periodPicker = () => segments('Period', ui.period, Object.entries(periods).map(([id, [label]]) => [id, label]), value => { ui.period = value; render(); });
+
+function contributionRows(counts) {
+  const from = Date.now() - periods[ui.period][1] * 86_400_000;
+  return contributions(sessions(app.events.filter(event => event.time >= from)), app.catalog.value, counts)
+    .filter(row => row.added.size || row.taken.size);
+}
+
+// "under 0.1" would be misleading when nothing moved at all.
+const worth = value => (value ? money(value) : '0');
+const net = value => h('span', { class: value > 0 ? 'up' : value < 0 ? 'down' : 'quiet' }, value ? money(value, true) : '0');
+const flow = (label, part, value, color) => h('div', { class: 'flow' }, h('span', null, label),
+  h('i', { vars: { '--part': percent(part), '--fill': color } }), h('span', { class: 'num' }, worth(value)));
+
+// The front page's row of banners, one for each member, best first.
+function honours() {
+  const { catalog, members } = app;
+  if (!members.length) return null;
+  const priced = catalog.exalted !== null;
+  const rows = contributionRows();
+  const most = Math.max(...rows.flatMap(row => [row.in, row.out]), 1e-9);
+  const place = index => ['Top contributor', '2nd', '3rd'][index] ?? `${index + 1}th`;
+  return h('section', { class: 'panel honours' },
+    h('div', { class: 'head' }, h('h2', null, 'Guild contributions'), h('a', { href: link({ view: 'contributions' }) }, 'Full breakdown')),
+    h('div', { class: 'filters' }, periodPicker(),
+      select('I am', me, [['', 'choose yourself'], ...members.map(member => [member.who, shortName(member.who)])], value => { me = value; store.set('me', value); render(); })),
+    rows.length ? h('div', { class: 'banners' }, rows.slice(0, 8).map((row, index) => {
+      const member = members.find(item => item.who === row.who);
+      const best = [...row.added.keys()].sort((a, b) => catalog.value(b, row.added.get(b)) - catalog.value(a, row.added.get(a))).slice(0, 3);
+      return h('article', { class: `banner${priced && !index && row.in > row.out ? ' first' : ''}`, vars: { '--hue': member.color } },
+        crest(row.who),
+        h('button', { type: 'button', class: 'linkish', title: `See what ${shortName(row.who)} moved`, onclick: () => { ui.who = row.who; go({ view: 'activity' }); } }, shortName(row.who), row.who === me && ' (you)'),
+        priced && [
+          h('p', { class: 'place' }, index || row.in > row.out ? place(index) : ''),
+          h('p', { class: 'net' }, net(row.in - row.out)),
+          flow('Put in', row.in / most, row.in, 'var(--up)'), flow('Taken', row.out / most, row.out, 'var(--down)'),
+        ],
+        best.length > 0 && h('div', { class: 'gifts' }, h('p', { class: 'quiet' }, best.length > 1 ? 'Best gifts' : 'Best gift'),
+          h('div', { class: 'cells' }, best.map(name => cell(name, { qty: row.added.get(name), signed: true })))),
+        h('small', null, `Last here ${ago(member.last)}`));
+    })) : h('p', { class: 'quiet' }, 'Nobody moved anything in this period.'),
+    rows.length > 8 && h('p', { class: 'quiet' }, `${plural(rows.length - 8, 'more member')} in the full breakdown`));
+}
 
 function contributionsView() {
   const { catalog } = app;
   if (catalog.exalted === null) return h('section', { class: 'panel' }, h('h2', null, 'Contributions'), h('p', null, 'This needs prices, and they could not be loaded. Try again later.'));
-  const from = Date.now() - periods[ui.period][1] * 86_400_000;
-  const visits = sessions(app.events.filter(event => event.time >= from));
-  const rows = contributions(visits, catalog.value, name => !ui.money || catalog.item(name).group === ui.money)
-    .filter(row => row.added.size || row.taken.size);
+  const rows = contributionRows(name => !ui.money || catalog.item(name).group === ui.money);
   const sum = side => rows.reduce((total, row) => total + row[side], 0);
   const most = Math.max(...rows.flatMap(row => [row.in, row.out]), 1e-9);
   const groups = [...new Set(app.events.map(event => catalog.item(event.name).group))].sort();
   const set = (name, value) => { ui[name] = value; render(); };
-  // "under 0.1" would be misleading when nothing moved at all.
-  const worth = value => (value ? money(value) : '0');
-  const net = value => h('span', { class: value > 0 ? 'up' : value < 0 ? 'down' : 'quiet' }, value ? money(value, true) : '0');
   const unpriced = items => {
     const total = [...items].reduce((sum, [name, delta]) => sum + (catalog.item(name).price === null ? Math.abs(delta) : 0), 0);
     return total > 0 && ` (${count(total)} not counted, no known price)`;
   };
   const list = (label, items) => items.size > 0 && h('div', null, h('p', { class: 'quiet' }, label, unpriced(items)),
     strip([...items].map(([name, delta]) => ({ name, delta })).sort((a, b) => Math.abs(catalog.value(b.name, b.delta)) - Math.abs(catalog.value(a.name, a.delta))), 16));
-  const flow = (label, value, color) => h('div', { class: 'flow' }, h('span', null, label),
-    h('i', { vars: { '--part': percent(value / most), '--fill': color } }), h('span', { class: 'num' }, worth(value)));
 
   return h('div', { class: 'view' },
     h('section', { class: 'panel' },
       h('div', { class: 'head' }, h('h2', null, 'Contributions'), h('p', { class: 'quiet' }, 'At today’s prices. Items without a price count as nothing.')),
       h('div', { class: 'filters' },
-        segments('Period', ui.period, Object.entries(periods).map(([id, [label]]) => [id, label]), value => set('period', value)),
+        periodPicker(),
         select('Count', ui.money, [['', 'Everything'], ...groups.map(group => [group, group])], value => set('money', value))),
       h('dl', { class: 'totals' },
         h('div', null, h('dt', null, 'Put in'), h('dd', null, worth(sum('in')))),
@@ -719,10 +756,10 @@ function contributionsView() {
     rows.map(row => h('section', { class: 'panel member' },
       h('div', { class: 'head' }, h('h3', null, person(row.who)),
         h('p', null, h('span', { class: 'num' }, net(row.in - row.out)), h('span', { class: 'quiet' }, ` over ${plural(row.visits, 'visit')}`))),
-      flow('Put in', row.in, 'var(--up)'), flow('Taken out', row.out, 'var(--down)'),
+      flow('Put in', row.in / most, row.in, 'var(--up)'), flow('Taken out', row.out / most, row.out, 'var(--down)'),
       list('Items put in', row.added), list('Items taken out', row.taken))),
     !rows.length && h('section', { class: 'panel' }, 'Nothing like that moved in this period.'),
-    h('p', { class: 'quiet' }, 'Each item is added up over the whole period. If a member takes something and puts it back, or takes back what they put in, it cancels out.'));
+    h('p', { class: 'quiet' }, 'Each item is added up over the whole period. If a member takes something and puts it back, or takes back what they put in, it cancels out. If someone else takes it, the giver keeps the credit and the taker gets the minus.'));
 }
 
 /* ---------- Finder ---------- */
@@ -825,7 +862,7 @@ document.addEventListener('keydown', event => {
 
 /* ---------- Routing. The hash never reaches the server. ---------- */
 
-const views = { overview: ['Overview', overview], stash: ['Stash', stash], uniques: ['Uniques', uniques], gear: ['Gear up', gear], activity: ['Activity', activity], contributions: ['Contributions', contributionsView] };
+const views = { overview: ['Overview', overview], contributions: ['Contributions', contributionsView, 'chart'], stash: ['Stash', stash], uniques: ['Uniques', uniques], gear: ['Gear up', gear], activity: ['Activity', activity] };
 const hash = () => new URLSearchParams(location.hash.slice(1));
 const link = params => `#${new URLSearchParams(params)}`;
 const go = params => {
@@ -838,7 +875,7 @@ function render() {
   if (!app.events.length && !app.log.length) return;
   const view = currentView();
   const nav = document.querySelector('.tabs');
-  nav.replaceChildren(...Object.entries(views).map(([id, [label]]) => h('a', { href: link({ view: id }), 'aria-current': id === view && 'page' }, label)));
+  nav.replaceChildren(...Object.entries(views).map(([id, [label, , mark]]) => h('a', { href: link({ view: id }), 'aria-current': id === view && 'page' }, mark && icon(mark), label)));
   // On a phone the tabs scroll sideways; keep the open one in sight.
   const tab = nav.querySelector('[aria-current]').getBoundingClientRect();
   const row = nav.getBoundingClientRect();

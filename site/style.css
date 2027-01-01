@@ -53,6 +53,7 @@ input::placeholder { color: #94886f; }
 .money { white-space: nowrap; }
 .money .orb { filter: brightness(1.35); }
 .orb { width: 1.3em; height: 1.3em; margin-left: 0.15em; object-fit: contain; vertical-align: -0.3em; }
+.icon { width: 1.1em; height: 1.1em; flex: none; vertical-align: -0.18em; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .up { color: var(--up); }
 .down { color: var(--down); }
 
@@ -119,7 +120,7 @@ main { flex: 1; padding-bottom: 3rem; }
 .card .text { white-space: pre-line; color: var(--dim); }
 .card .worth { font-size: 1.15rem; }
 #tip { position: fixed; z-index: 50; top: 0; left: 0; width: max-content; max-width: min(25rem, calc(100vw - 1rem)); pointer-events: none; box-shadow: 0 12px 40px #000e; }
-#detail { width: min(34rem, calc(100vw - 1.5rem)); max-height: calc(100dvh - 2rem); padding: 0; color: inherit; background: #0c0a08; border: 1px solid var(--bronze); overflow-y: auto; }
+#detail { width: min(38rem, calc(100vw - 1.5rem)); max-height: calc(100dvh - 2rem); padding: 0; color: inherit; background: #0c0a08; border: 1px solid var(--bronze); overflow-y: auto; }
 #detail::backdrop { background: #000b; }
 #detail .card { border: 0; } #detail .corner + .card header { padding-inline: 3.25rem; }
 /* Stays in the corner while the dialog scrolls, without taking up room. */
@@ -131,6 +132,8 @@ main { flex: 1; padding-bottom: 3rem; }
 #detail .body { padding: 0.9rem 1.1rem 1.1rem; display: grid; gap: 1rem; border-top: 1px solid var(--line); }
 #detail .body ul { margin: 0.3rem 0 0; padding: 0; list-style: none; }
 #detail .body li { display: flex; justify-content: space-between; gap: 1rem; padding: 0.25rem 0; border-bottom: 1px solid #241e15; }
+.actions button, .actions .button { display: inline-flex; align-items: center; gap: 0.45rem; } .actions .icon { color: var(--gold); }
+.tabs a { display: flex; align-items: center; } .tabs .icon { margin-right: 0.45rem; color: var(--gold); stroke-width: 2.6; }
 .actions { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
 
 /* Overview */
@@ -140,6 +143,19 @@ main { flex: 1; padding-bottom: 3rem; }
 .hero dl { display: grid; grid-template-columns: auto 1fr; gap: 0.1rem 0.9rem; margin: 0.9rem 0 0; }
 .hero dt { color: var(--dim); } .hero dd { margin: 0; }
 .chart { position: relative; }
+
+/* Contribution banners, hung from a rod */
+.banners { background: linear-gradient(#efd39c, #8a6d3e 45%, #3f2f17) top / 100% 0.5rem no-repeat; display: flex; flex-wrap: wrap; justify-content: center; gap: 1.25rem; margin-top: 1rem; padding: 0.5rem 1rem 0; }
+.banner { --cloth: color-mix(in srgb, var(--hue) 30%, #14110d); flex: 1 1 11.5rem; max-width: 17rem; display: grid; align-content: start; justify-items: center; gap: 0.35rem; padding: 1.1rem 1rem 3rem; text-align: center;
+  background: linear-gradient(90deg, #0006, transparent 12% 88%, #0006), linear-gradient(var(--cloth), color-mix(in srgb, var(--cloth) 45%, #0b0a08)); clip-path: polygon(0 0, 100% 0, 100% calc(100% - 2rem), 50% 100%, 0 calc(100% - 2rem)); }
+.banner.first { background: linear-gradient(90deg, #0006, transparent 12% 88%, #0006), radial-gradient(14rem 11rem at 50% 15%, #d9b36c55, transparent), linear-gradient(var(--cloth), color-mix(in srgb, var(--cloth) 45%, #0b0a08)); }
+.banner > svg { width: 2.7rem; height: 3.1rem; }
+.banner .linkish { max-width: 100%; font-family: var(--caps); font-size: 1.25rem; overflow-wrap: anywhere; text-align: center; }
+.banner .place { min-height: 1.5em; color: var(--dim); } .banner.first .place { color: var(--gold); font-weight: 700; }
+.banner .net { font-family: var(--caps); font-size: 2.1rem; line-height: 1.1; }
+.banner .flow { width: 100%; grid-template-columns: 3.4rem minmax(0, 1fr) 3.9rem; gap: 0.5rem; text-align: left; }
+.banner .gifts { margin-top: 0.35rem; } .banner .gifts .cells { justify-content: center; margin-top: 0.25rem; }
+.banner small { color: var(--dim); font-size: 0.95rem; }
 .chart svg { display: block; width: 100%; height: 15rem; overflow: visible; }
 .chart text { fill: var(--dim); font-size: 14px; }
 .chart .grid { stroke: #2b241a; }
@@ -247,6 +263,8 @@ footer { padding-block: 1.25rem 2rem; color: var(--dim); font-size: 0.97rem; dis
   .brand h1 { font-size: 1.4rem; } #fresh { font-size: 0.9rem; }
   .tabs a { padding-inline: 0.85rem; font-size: 1.05rem; }
   .panel { padding: 0.35rem 0.25rem 0.5rem; }
+  .banners { flex-wrap: nowrap; justify-content: start; gap: 0.9rem; padding-inline: 0; overflow-x: auto; }
+  .banner { flex: 0 0 13rem; }
   .well { padding: 0.6rem; }
   .level { grid-template-columns: 1fr 5.5rem; } .level input[type=range] { grid-column: 1 / -1; grid-row: 2; }
   .tiles { grid-template-columns: repeat(auto-fill, minmax(5.4rem, 1fr)); }
