@@ -1,6 +1,6 @@
 import {
   bestGemLevel, collection, contributions, createCatalog, gemInfo, gemRequirement, netByName, parseCopiedItem, parseLog, replay, sessions, tabLayout, worthSeries,
-} from './model.mjs?v=0.5.5';
+} from './model.mjs?v=0.5.6';
 
 const $ = id => document.getElementById(id);
 const DATA_POLL = 60_000;
@@ -145,7 +145,7 @@ async function copy(text, message) {
 const app = { key: null, digest: null, market: null, catalog: createCatalog(null), log: [], events: [], slots: [], since: null };
 const ui = {
   tab: null, stashFilter: '', show: 'missing', kind: '', sort: 'price', limit: 60, level: Number(store.get('level')) || 30,
-  who: '', where: '', direction: '', feedFilter: '', feedLimit: 20, period: 'all', money: '',
+  who: '', where: '', direction: '', feedFilter: '', feedLimit: 20, period: 'all', from: '', to: '', money: '',
 };
 const watched = new Set(store.json('watch', []));
 let me = store.get('me') ?? '';
@@ -685,12 +685,48 @@ function activity() {
 
 /* ---------- Contributions ---------- */
 
-const periods = { day: ['24 hours', 1], week: ['7 days', 7], month: ['30 days', 30], all: ['All time', Infinity] };
-const periodPicker = () => segments('Period', ui.period, Object.entries(periods).map(([id, [label]]) => [id, label]), value => { ui.period = value; render(); });
+const periods = { day: ['24 hours', 1], week: ['7 days', 7], month: ['30 days', 30], all: ['All time', Infinity], custom: ['Custom'] };
+// The local date as a date field writes it: 2026-12-31.
+const dateText = time => {
+  const date = new Date(time);
+  return [date.getFullYear(), date.getMonth() + 1, date.getDate()].map(part => String(part).padStart(2, '0')).join('-');
+};
+
+// Start and end of the chosen period. Both custom days count in full, and an empty one leaves that side open.
+function periodRange() {
+  if (ui.period !== 'custom') return [Date.now() - periods[ui.period][1] * 86_400_000, Infinity];
+  const [from, to] = ui.from && ui.to ? [ui.from, ui.to].sort() : [ui.from, ui.to];
+  const end = new Date(`${to}T00:00`);
+  end.setDate(end.getDate() + 1);
+  return [from ? new Date(`${from}T00:00`).getTime() : -Infinity, to ? end.getTime() : Infinity];
+}
+
+// Redraws only itself and calls back, so a half-typed date keeps its focus.
+function periodPicker(update) {
+  const box = h('div', { class: 'period' });
+  const first = dateText(app.events[0]?.time ?? Date.now());
+  const today = dateText(Date.now());
+  const field = (label, name) => h('label', null, label, h('input', { type: 'date', value: ui[name], min: first, max: today, onchange: event => {
+    if (!event.target.validity.valid) return;
+    ui[name] = event.target.value;
+    update();
+  } }));
+  const draw = () => box.replaceChildren(
+    segments('Period', ui.period, Object.entries(periods).map(([id, [label]]) => [id, label]), value => {
+      ui.period = value;
+      if (value === 'custom' && !ui.from && !ui.to) [ui.from, ui.to] = [first, today];
+      draw();
+      box.querySelector('[aria-pressed=true]').focus({ preventScroll: true });
+      update();
+    }),
+    ...(ui.period === 'custom' ? [field('From', 'from'), field('To', 'to')] : []));
+  draw();
+  return box;
+}
 
 function contributionRows(counts) {
-  const from = Date.now() - periods[ui.period][1] * 86_400_000;
-  return contributions(sessions(app.events.filter(event => event.time >= from)), app.catalog.value, counts)
+  const [from, to] = periodRange();
+  return contributions(sessions(app.events.filter(event => event.time >= from && event.time < to)), app.catalog.value, counts)
     .filter(row => row.added.size || row.taken.size);
 }
 
@@ -705,14 +741,12 @@ function honours() {
   const { catalog, members } = app;
   if (!members.length) return null;
   const priced = catalog.exalted !== null;
-  const rows = contributionRows();
-  const most = Math.max(...rows.flatMap(row => [row.in, row.out]), 1e-9);
+  const results = h('div');
   const place = index => ['Top contributor', '2nd', '3rd'][index] ?? `${index + 1}th`;
-  return h('section', { class: 'panel honours' },
-    h('div', { class: 'head' }, h('h2', null, 'Guild contributions'), h('a', { href: link({ view: 'contributions' }) }, 'Full breakdown')),
-    h('div', { class: 'filters' }, periodPicker(),
-      select('I am', me, [['', 'choose yourself'], ...members.map(member => [member.who, shortName(member.who)])], value => { me = value; store.set('me', value); render(); })),
-    rows.length ? h('div', { class: 'banners' }, rows.slice(0, 8).map((row, index) => {
+  const fill = () => {
+    const rows = contributionRows();
+    const most = Math.max(...rows.flatMap(row => [row.in, row.out]), 1e-9);
+    results.replaceChildren(rows.length ? h('div', { class: 'banners' }, rows.slice(0, 8).map((row, index) => {
       const member = members.find(item => item.who === row.who);
       const best = [...row.added.keys()].sort((a, b) => catalog.value(b, row.added.get(b)) - catalog.value(a, row.added.get(a))).slice(0, 3);
       return h('article', { class: `banner${priced && !index && row.in > row.out ? ' first' : ''}`, vars: { '--hue': member.color } },
@@ -727,17 +761,22 @@ function honours() {
           h('div', { class: 'cells' }, best.map(name => cell(name, { qty: row.added.get(name), signed: true })))),
         h('small', null, `Last here ${ago(member.last)}`));
     })) : h('p', { class: 'quiet' }, 'Nobody moved anything in this period.'),
-    rows.length > 8 && h('p', { class: 'quiet' }, `${plural(rows.length - 8, 'more member')} in the full breakdown`));
+    rows.length > 8 ? h('p', { class: 'quiet' }, `${plural(rows.length - 8, 'more member')} in the full breakdown`) : '');
+  };
+  fill();
+  return h('section', { class: 'panel honours' },
+    h('div', { class: 'head' }, h('h2', null, 'Guild contributions'), h('a', { href: link({ view: 'contributions' }) }, 'Full breakdown')),
+    h('div', { class: 'filters' }, periodPicker(fill),
+      select('I am', me, [['', 'choose yourself'], ...members.map(member => [member.who, shortName(member.who)])], value => { me = value; store.set('me', value); render(); })),
+    results);
 }
 
 function contributionsView() {
   const { catalog } = app;
   if (catalog.exalted === null) return h('section', { class: 'panel' }, h('h2', null, 'Contributions'), h('p', null, 'This needs prices, and they could not be loaded. Try again later.'));
-  const rows = contributionRows(name => !ui.money || catalog.item(name).group === ui.money);
-  const sum = side => rows.reduce((total, row) => total + row[side], 0);
-  const most = Math.max(...rows.flatMap(row => [row.in, row.out]), 1e-9);
+  const totals = h('dl', { class: 'totals' });
+  const results = h('div', { class: 'view' });
   const groups = [...new Set(app.events.map(event => catalog.item(event.name).group))].sort();
-  const set = (name, value) => { ui[name] = value; render(); };
   const unpriced = items => {
     const total = [...items].reduce((sum, [name, delta]) => sum + (catalog.item(name).price === null ? Math.abs(delta) : 0), 0);
     return total > 0 && ` (${count(total)} not counted, no known price)`;
@@ -745,22 +784,30 @@ function contributionsView() {
   const list = (label, items) => items.size > 0 && h('div', null, h('p', { class: 'quiet' }, label, unpriced(items)),
     strip([...items].map(([name, delta]) => ({ name, delta })).sort((a, b) => Math.abs(catalog.value(b.name, b.delta)) - Math.abs(catalog.value(a.name, a.delta))), 16));
 
-  return h('div', { class: 'view' },
-    h('section', { class: 'panel' },
-      h('div', { class: 'head' }, h('h2', null, 'Contributions'), h('p', { class: 'quiet' }, 'At today’s prices. Items without a price count as nothing.')),
-      h('div', { class: 'filters' },
-        periodPicker(),
-        select('Count', ui.money, [['', 'Everything'], ...groups.map(group => [group, group])], value => set('money', value))),
-      h('dl', { class: 'totals' },
-        h('div', null, h('dt', null, 'Put in'), h('dd', null, worth(sum('in')))),
-        h('div', null, h('dt', null, 'Taken out'), h('dd', null, worth(sum('out')))),
-        h('div', null, h('dt', null, 'Difference'), h('dd', null, net(sum('in') - sum('out')))))),
-    rows.map(row => h('section', { class: 'panel member' },
+  const fill = () => {
+    const rows = contributionRows(name => !ui.money || catalog.item(name).group === ui.money);
+    const sum = side => rows.reduce((total, row) => total + row[side], 0);
+    const most = Math.max(...rows.flatMap(row => [row.in, row.out]), 1e-9);
+    totals.replaceChildren(
+      h('div', null, h('dt', null, 'Put in'), h('dd', null, worth(sum('in')))),
+      h('div', null, h('dt', null, 'Taken out'), h('dd', null, worth(sum('out')))),
+      h('div', null, h('dt', null, 'Difference'), h('dd', null, net(sum('in') - sum('out')))));
+    results.replaceChildren(...rows.map(row => h('section', { class: 'panel member' },
       h('div', { class: 'head' }, h('h3', null, person(row.who)),
         h('p', null, h('span', { class: 'num' }, net(row.in - row.out)), h('span', { class: 'quiet' }, ` over ${plural(row.visits, 'visit')}`))),
       flow('Put in', row.in / most, row.in, 'var(--up)'), flow('Taken out', row.out / most, row.out, 'var(--down)'),
       list('Items put in', row.added), list('Items taken out', row.taken))),
-    !rows.length && h('section', { class: 'panel' }, 'Nothing like that moved in this period.'),
+    rows.length ? '' : h('section', { class: 'panel' }, 'Nothing like that moved in this period.'));
+  };
+  fill();
+
+  return h('div', { class: 'view' },
+    h('section', { class: 'panel' },
+      h('div', { class: 'head' }, h('h2', null, 'Contributions'), h('p', { class: 'quiet' }, 'At today’s prices. Items without a price count as nothing.')),
+      h('div', { class: 'filters' }, periodPicker(fill),
+        select('Count', ui.money, [['', 'Everything'], ...groups.map(group => [group, group])], value => { ui.money = value; fill(); })),
+      totals),
+    results,
     h('p', { class: 'quiet' }, 'Each item is added up over the whole period. If a member takes something and puts it back, or takes back what they put in, it cancels out. If someone else takes it, the giver keeps the credit and the taker gets the minus.'));
 }
 
