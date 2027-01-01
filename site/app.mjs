@@ -1,6 +1,6 @@
 import {
   bestGemLevel, collection, contributions, createCatalog, gemInfo, gemRequirement, netByName, parseCopiedItem, parseLog, replay, sessions, tabLayout, worthSeries,
-} from './model.mjs?v=0.5.15';
+} from './model.mjs?v=0.5.16';
 
 const $ = id => document.getElementById(id);
 const DATA_POLL = 60_000;
@@ -474,8 +474,18 @@ function worthChart() {
       const level = height - pad.bottom - value / top * (height - pad.top - pad.bottom);
       parts.push(svg('line', { class: 'grid', x1: pad.left, x2: width - pad.right, y1: level, y2: level }), text({ x: pad.left - 8, y: level + 4 }, trim(value), { 'text-anchor': 'end' }));
     }
+    // The axis label reads upwards from an upright orb, or from the orb's name if there is no picture.
+    const [orbName, word] = orbs[unit === 1 ? 'div' : 'ex'];
+    const { icon: picture } = app.catalog.item(orbName);
     const middle = (pad.top + height - pad.bottom) / 2;
-    parts.push(text({ x: 14, y: middle, transform: `rotate(-90 14 ${middle})` }, `${unit === 1 ? 'Divine' : 'Exalted'} at today’s prices`, { 'text-anchor': 'middle' }));
+    const label = (content, start, anchor = 'start') => text({ x: 14, y: start, transform: `rotate(-90 14 ${start})` }, content, { 'text-anchor': anchor });
+    const named = () => label(`${word} at today’s prices`, middle, 'middle');
+    if (picture) {
+      const caption = label('at today’s prices', middle + 42);
+      const image = svg('image', { href: picture, x: -2, y: middle + 46, width: 23, height: 23 }, Object.assign(svg('title', {}), { textContent: word }));
+      image.addEventListener('error', () => { image.remove(); caption.replaceWith(named()); }, { once: true });
+      parts.push(image, caption);
+    } else parts.push(named());
     // Label whole days, as many as fit, and always the present.
     const midnights = [];
     for (const date = new Date(new Date(first).setHours(24, 0, 0, 0)); date.getTime() < points.at(-1).time; date.setDate(date.getDate() + 1)) midnights.push(date.getTime());
