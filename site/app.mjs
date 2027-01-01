@@ -1,6 +1,6 @@
 import {
   bestGemLevel, collection, contributions, createCatalog, gemInfo, gemRequirement, netByName, parseCopiedItem, parseLog, replay, sessions, tabLayout, worthSeries,
-} from './model.mjs?v=0.5.4';
+} from './model.mjs?v=0.5.5';
 
 const $ = id => document.getElementById(id);
 const DATA_POLL = 60_000;
@@ -36,6 +36,8 @@ const icons = {
   clipboard: 'M9 3h6v4H9zM15 5h3a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h3',
   eye: 'M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12zM15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0z',
   eyeOff: 'M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12zM4 20 20 4',
+  chest: 'M4 10a5 5 0 0 1 5-5h6a5 5 0 0 1 5 5v9H4zM4 12h6M14 12h6M10 10h4v5h-4z',
+  history: 'M3.5 12a8.5 8.5 0 1 0 2.6-6.1L3.5 8.4M3.5 3.8v4.6h4.6M12 7.5V12l3 2',
   chart: 'M3 21h18M6 17v-5M12 17V4M18 17V9',
 };
 const icon = name => svg('svg', { class: 'icon', viewBox: '0 0 24 24', 'aria-hidden': 'true' }, svg('path', { d: icons[name] }));
@@ -862,7 +864,17 @@ document.addEventListener('keydown', event => {
 
 /* ---------- Routing. The hash never reaches the server. ---------- */
 
-const views = { overview: ['Overview', overview], contributions: ['Contributions', contributionsView, 'chart'], stash: ['Stash', stash], uniques: ['Uniques', uniques], gear: ['Gear up', gear], activity: ['Activity', activity] };
+const views = { overview, stash, contributions: contributionsView, activity, uniques: () => other('uniques', uniques), gear: () => other('gear', gear) };
+// The main tabs: a label, the views it holds, and an icon.
+const tabs = [['Overview', ['overview']], ['Stash', ['stash'], 'chest'], ['Contributions', ['contributions'], 'chart'],
+  ['Activity', ['activity'], 'history'], ['Other', ['uniques', 'gear']]];
+
+function other(open, view) {
+  const inner = [['uniques', 'Uniques'], ['gear', 'Gear up']];
+  return h('div', null, h('nav', { class: 'inner-tabs', 'aria-label': 'Other' },
+    inner.map(([id, label]) => h('a', { href: link({ view: id }), 'aria-current': id === open && 'page' }, label))), view());
+}
+
 const hash = () => new URLSearchParams(location.hash.slice(1));
 const link = params => `#${new URLSearchParams(params)}`;
 const go = params => {
@@ -875,14 +887,14 @@ function render() {
   if (!app.events.length && !app.log.length) return;
   const view = currentView();
   const nav = document.querySelector('.tabs');
-  nav.replaceChildren(...Object.entries(views).map(([id, [label, , mark]]) => h('a', { href: link({ view: id }), 'aria-current': id === view && 'page' }, mark && icon(mark), label)));
+  nav.replaceChildren(...tabs.map(([label, ids, mark]) => h('a', { href: link({ view: ids[0] }), 'aria-current': ids.includes(view) && 'page' }, mark && icon(mark), label)));
   // On a phone the tabs scroll sideways; keep the open one in sight.
   const tab = nav.querySelector('[aria-current]').getBoundingClientRect();
   const row = nav.getBoundingClientRect();
   nav.scrollLeft += tab.left + tab.width / 2 - row.left - row.width / 2;
   const focused = document.activeElement?.id;
   const caret = document.activeElement?.selectionStart;
-  $('main').replaceChildren(views[view][1]());
+  $('main').replaceChildren(views[view]());
   if (focused && focused !== 'find' && $(focused) && document.activeElement !== $(focused)) {
     $(focused).focus({ preventScroll: true });
     if (typeof caret === 'number') $(focused).setSelectionRange?.(caret, caret);
