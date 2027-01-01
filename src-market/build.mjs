@@ -23,7 +23,11 @@ const MAX_AGE = 60 * 60_000;
 const builder = createHash('sha256').update(readFileSync(fileURLToPath(import.meta.url))).digest('hex').slice(0, 12);
 const skippedClasses = /^(QuestItem|HiddenItem|AtlasUpgradeItem|Heist|Microtransaction|InstanceLocalItem|ConventionTreasure|PantheonSoul|UniqueFragment|IncursionArm|GiftBox|.*_OLD$)/;
 
+const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+
 async function getJson(url) {
+  // Go easy on the sites that give us this for free.
+  await pause(100);
   for (let attempt = 0; ; attempt++) {
     try {
       const response = await fetch(url, {
@@ -34,7 +38,7 @@ async function getJson(url) {
       return await response.json();
     } catch (error) {
       if (attempt === 2) throw new Error(`${url}: ${error.message}`);
-      await new Promise(resolve => setTimeout(resolve, 2000 * (attempt + 1)));
+      await pause(2000 * (attempt + 1));
     }
   }
 }
