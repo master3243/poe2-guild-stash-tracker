@@ -206,6 +206,7 @@ dialog .body li { display: flex; justify-content: space-between; gap: 1rem; padd
 
 /* Stash */
 .filters { display: flex; flex-wrap: wrap; gap: 0.5rem 0.75rem; align-items: center; margin-bottom: 1rem; }
+.head .filters { margin: 0; }
 .filters input[type=search] { flex: 1 1 14rem; max-width: 24rem; }
 .filters label { display: inline-flex; align-items: center; gap: 0.45rem; color: var(--dim); }
 .period { display: flex; flex-wrap: wrap; gap: 0.5rem 0.75rem; align-items: center; }

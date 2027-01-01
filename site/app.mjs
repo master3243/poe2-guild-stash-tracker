@@ -1,6 +1,6 @@
 import {
   bestGemLevel, collection, contributions, createCatalog, gemInfo, gemRequirement, netByName, parseCopiedItem, parseLog, replay, sessions, tabLayout, worthSeries,
-} from './model.mjs?v=0.5.11';
+} from './model.mjs?v=0.5.12';
 
 const $ = id => document.getElementById(id);
 const DATA_POLL = 60_000;
@@ -773,9 +773,16 @@ function periodPicker(update) {
   return box;
 }
 
-function contributionRows(counts) {
+// The chosen kind of item applies to the front page and the full breakdown alike.
+function typePicker(update) {
+  const groups = [...new Set(app.events.map(event => app.catalog.item(event.name).group))].sort();
+  return select('Type', ui.money, [['', 'Everything'], ...groups.map(group => [group, group])], value => { ui.money = value; update(); });
+}
+
+function contributionRows() {
   const [from, to] = periodRange();
-  return contributions(sessions(app.events.filter(event => event.time >= from && event.time < to)), app.catalog.value, counts)
+  return contributions(sessions(app.events.filter(event => event.time >= from && event.time < to)), app.catalog.value,
+    name => !ui.money || app.catalog.item(name).group === ui.money)
     .filter(row => row.added.size || row.taken.size);
 }
 
@@ -856,14 +863,15 @@ function honours() {
         ],
         best.length > 0 && h('div', { class: 'gifts' }, h('p', { class: 'quiet' }, best.length > 1 ? 'Best gifts' : 'Best gift'),
           h('div', { class: 'cells' }, best.map(name => cell(name, { qty: row.added.get(name), signed: true })))),
-        breakdownButton(row),
+        breakdownButton(row, ui.money),
         h('small', null, `Last here ${ago(member.last)}`));
-    })) : h('p', { class: 'quiet' }, 'Nobody moved anything in this period.'),
+    })) : h('p', { class: 'quiet' }, ui.money ? 'Nothing like that moved in this period.' : 'Nobody moved anything in this period.'),
     rows.length > 8 ? h('p', { class: 'quiet' }, `${plural(rows.length - 8, 'more member')} in the full breakdown`) : '');
   };
   fill();
   return h('section', { class: 'panel honours' },
-    h('div', { class: 'head' }, h('h2', null, 'Guild contributions'), h('a', { href: link({ view: 'contributions' }) }, 'Full breakdown')),
+    h('div', { class: 'head' }, h('h2', null, 'Guild contributions'),
+      h('div', { class: 'filters' }, typePicker(fill), h('a', { href: link({ view: 'contributions' }) }, 'Full breakdown'))),
     h('div', { class: 'filters' }, periodPicker(fill),
       select('I am', me, [['', 'choose yourself'], ...members.map(member => [member.who, shortName(member.who)])], value => { me = value; store.set('me', value); render(); })),
     results);
@@ -874,7 +882,6 @@ function contributionsView() {
   if (catalog.exalted === null) return h('section', { class: 'panel' }, h('h2', null, 'Contributions'), h('p', null, 'This needs prices, and they could not be loaded. Try again later.'));
   const totals = h('dl', { class: 'totals' });
   const results = h('div', { class: 'view' });
-  const groups = [...new Set(app.events.map(event => catalog.item(event.name).group))].sort();
   const unpriced = items => {
     const total = [...items].reduce((sum, [name, delta]) => sum + (catalog.item(name).price === null ? Math.abs(delta) : 0), 0);
     return total > 0 && ` (${count(total)} not counted, no known price)`;
@@ -883,7 +890,7 @@ function contributionsView() {
     strip([...items].map(([name, delta]) => ({ name, delta })).sort((a, b) => Math.abs(catalog.value(b.name, b.delta)) - Math.abs(catalog.value(a.name, a.delta))), 16));
 
   const fill = () => {
-    const rows = contributionRows(name => !ui.money || catalog.item(name).group === ui.money);
+    const rows = contributionRows();
     const sum = side => rows.reduce((total, row) => total + row[side], 0);
     const most = Math.max(...rows.flatMap(row => [row.in, row.out]), 1e-9);
     totals.replaceChildren(
@@ -902,8 +909,7 @@ function contributionsView() {
   return h('div', { class: 'view' },
     h('section', { class: 'panel' },
       h('div', { class: 'head' }, h('h2', null, 'Contributions'), h('p', { class: 'quiet' }, 'At today’s prices. Items without a price count as nothing.')),
-      h('div', { class: 'filters' }, periodPicker(fill),
-        select('Count', ui.money, [['', 'Everything'], ...groups.map(group => [group, group])], value => { ui.money = value; fill(); })),
+      h('div', { class: 'filters' }, periodPicker(fill), typePicker(fill)),
       totals),
     results,
     h('p', { class: 'quiet' }, 'Each item is added up over the whole period. If a member takes something and puts it back, or takes back what they put in, it cancels out. If someone else takes it, the giver keeps the credit and the taker gets the minus.'));
