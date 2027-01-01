@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { bestGemLevel, classWeapons, collection, contributions, createCatalog, gearGroup, netByName, ownership, parseCopiedItem, parseLog, parseStack, replay, sessions, suits, tabLayout } from '../site/model.mjs';
+import { reusable } from '../src-market/build.mjs';
 
 const head = '\uFEFFDate,Id,League,Account,Action,Stash,Item,X,Y\r\n';
 let nextId = 10;
@@ -236,4 +237,16 @@ test('tab layouts and gem levels', () => {
   assert.equal(tabLayout([at(3, 0, 'Dusk Old Boots'), at(4, 1, 'Unheard Of Ring')], unlisted), 'grid12');
   assert.equal(bestGemLevel(46), 12);
   assert.equal(bestGemLevel(1), 1);
+});
+
+test('only recent prices made by the same code are reused', async () => {
+  const { createHash } = await import('node:crypto');
+  const { readFile } = await import('node:fs/promises');
+  const builder = createHash('sha256').update(await readFile(new URL('../src-market/build.mjs', import.meta.url))).digest('hex').slice(0, 12);
+  const now = Date.UTC(2026, 0, 1, 12);
+  const made = minutes => ({ builder, at: new Date(now - minutes * 60_000).toISOString() });
+  assert.deepEqual([1, 59, 60, 200].map(minutes => reusable(made(minutes), now)), [true, true, false, false]);
+  assert.equal(reusable({ ...made(1), builder: 'other' }, now), false);
+  assert.equal(reusable({ builder }, now), false);
+  assert.equal(reusable(null, now), false);
 });

@@ -1,6 +1,6 @@
 import {
   bestGemLevel, classWeapons, collection, contributions, createCatalog, gearGroup, gemInfo, gemRequirement, netByName, ownership, parseCopiedItem, parseStash, replay, sessions, suits, tabLayout,
-} from './model.mjs?v=0.5.30';
+} from './model.mjs?v=0.5.31';
 
 const $ = id => document.getElementById(id);
 const DATA_POLL = 60_000;

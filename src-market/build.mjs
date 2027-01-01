@@ -1,7 +1,8 @@
 // Builds site/market.json: public item data and prices for the dashboard.
 // It never sees guild data. Usage: node src-market/build.mjs site/market.json
+import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const ninja = 'https://poe.ninja/poe2/api';
 const repoe = 'https://repoe-fork.github.io/poe2';
@@ -16,6 +17,10 @@ const uniqueTypes = {
   UniqueFlasks: 'unique-flasks', UniqueCharms: 'unique-charms', UniqueJewels: 'unique-jewels',
   UniqueSanctumRelics: 'unique-relics', UniqueTablets: 'unique-tablets',
 };
+// A build takes about 25 requests, so syncs and releases share one for an hour.
+const MAX_AGE = 60 * 60_000;
+// Changes with this file, so an edit here never reuses what the old code made.
+const builder = createHash('sha256').update(readFileSync(fileURLToPath(import.meta.url))).digest('hex').slice(0, 12);
 const skippedClasses = /^(QuestItem|HiddenItem|AtlasUpgradeItem|Heist|Microtransaction|InstanceLocalItem|ConventionTreasure|PantheonSoul|UniqueFragment|IncursionArm|GiftBox|.*_OLD$)/;
 
 async function getJson(url) {
@@ -54,6 +59,11 @@ export function uniqueEntry(line, sizes, section) {
   };
 }
 
+export function reusable(market, now = Date.now()) {
+  const age = now - Date.parse(market?.at);
+  return market?.builder === builder && age >= 0 && age < MAX_AGE;
+}
+
 async function build() {
   const { economyLeagues } = await getJson(`${ninja}/data/index-state`);
   const league = economyLeagues.find(item => item.name === process.env.POE_LEAGUE) ??
@@ -90,29 +100,30 @@ async function build() {
     bases[item.name] = [item.item_class, artPath(item), item.inventory_width, item.inventory_height, ...(text ? [text] : [])];
   }
   return {
-    league: league.name, leaguePath: league.url, at: new Date().toISOString(), stashAt: process.env.STASH_AT || null,
+    builder, league: league.name, leaguePath: league.url, at: new Date().toISOString(), stashAt: process.env.STASH_AT || null,
     rates: { exalted: rates.exalted, chaos: rates.chaos }, items, uniques, bases,
   };
 }
 
 async function main() {
-  const [output, fallbackUrl] = process.argv.slice(2);
+  const [output, liveUrl] = process.argv.slice(2);
+  const live = liveUrl ? await getJson(liveUrl).catch(() => null) : null;
+  const reused = live && { ...live, stashAt: process.env.STASH_AT || null };
   let market;
   try {
-    market = await build();
+    market = reusable(live) ? reused : await build();
   } catch (error) {
     // Old prices are better than no deploy. The dashboard shows their age.
     console.warn(`::warning::Could not refresh prices. ${error.message}`);
-    if (!fallbackUrl) throw error;
-    try {
-      market = { ...await getJson(fallbackUrl), stashAt: process.env.STASH_AT || null };
-    } catch {
+    if (!liveUrl) throw error;
+    market = reused;
+    if (!market) {
       console.warn('::warning::No earlier prices to reuse. The dashboard will show items without prices.');
       return;
     }
   }
   writeFileSync(output, JSON.stringify(market));
-  console.log(`${market.league}: ${Object.keys(market.items).length} prices, ${market.uniques.length} uniques, ` +
+  console.log(`${market === reused ? `Reused prices from ${market.at}` : 'Fetched new prices'}. ${market.league}: ${Object.keys(market.items).length} prices, ${market.uniques.length} uniques, ` +
     `${Object.keys(market.bases).length} bases, ${(readFileSync(output).length / 1024).toFixed(0)} KB`);
 }
 

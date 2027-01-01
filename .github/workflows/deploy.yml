@@ -54,7 +54,8 @@ jobs:
           STASH_AT=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/stash-data" \
             --jq '.assets[] | select(.name == "stash.csv.gz.enc") | .updated_at')
           export STASH_AT
-          # If the price feed is down, this reuses the prices already on the site.
+          # Reuses the prices already on the site if they are under an hour old
+          # or the price feed is down.
           node src-market/build.mjs site/market.json "$LIVE"
       - uses: actions/upload-pages-artifact@v5
         with:
