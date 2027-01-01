@@ -1,6 +1,6 @@
 import {
   bestGemLevel, collection, contributions, createCatalog, gemInfo, gemRequirement, netByName, ownership, parseCopiedItem, parseStash, replay, sessions, tabLayout,
-} from './model.mjs?v=0.5.22';
+} from './model.mjs?v=0.5.23';
 
 const $ = id => document.getElementById(id);
 const DATA_POLL = 60_000;
@@ -231,14 +231,16 @@ function giverText(name) {
   const names = givers(app.catalog.item(name)).map(({ who }) => (who ? shortName(who) : 'before the log'));
   return names.length > 2 ? `${names[0]} and ${names.length - 1} others` : names.join(' and ');
 }
+const giverColor = who => app.members.find(member => member.who === who)?.color ?? '#6b6252';
+// Names with their crests, and a bar of their shares when there are several.
+function giverNames(list, max) {
+  return [list.length > 1 && h('div', { class: 'split', 'aria-hidden': 'true' }, list.map(({ who, part }) => h('i', { vars: { '--fill': giverColor(who), '--part': String(part) } }))),
+    h('p', { class: 'names' }, list.slice(0, max).map(({ who, part }) => h('span', null, who ? person(who) : h('span', { class: 'key', vars: { '--fill': giverColor(who) } }, h('i'), 'Before the log'),
+      list.length > 1 && h('span', { class: 'quiet' }, ` ${share(part)}`))), list.length > max && h('span', { class: 'quiet' }, `and ${list.length - max} more`))];
+}
 function giverList(item, stock) {
   const list = givers(item);
-  if (!list.length) return null;
-  const color = who => app.members.find(member => member.who === who)?.color ?? '#6b6252';
-  return h('section', { class: 'givers' }, h('p', { class: 'quiet' }, stock.length ? 'Put in by' : 'Was put in by'),
-    list.length > 1 && h('div', { class: 'split', 'aria-hidden': 'true' }, list.map(({ who, part }) => h('i', { vars: { '--fill': color(who), '--part': String(part) } }))),
-    h('p', { class: 'names' }, list.slice(0, 6).map(({ who, part }) => h('span', null, who ? person(who) : h('span', { class: 'key', vars: { '--fill': color(who) } }, h('i'), 'Before the log'), list.length > 1 && h('span', { class: 'quiet' }, ` ${share(part)}`))),
-      list.length > 6 && h('span', { class: 'quiet' }, `and ${list.length - 6} more`)));
+  return list.length > 0 && h('section', null, h('p', { class: 'quiet' }, stock.length ? 'Put in by' : 'Was put in by'), giverNames(list, 6));
 }
 
 // With a delta, the card is about that movement and not about what the stash holds.
@@ -752,7 +754,7 @@ function uniques() {
     h('div', { class: 'tiles' }, list.slice(0, ui.limit).map(entry => h('div', { class: `tile tall${entry.held.length ? '' : ' missing'}` },
       cell(entry.held[0]?.name ?? entry.full, { qty: entry.held.length, isNew: entry.held.some(slot => fresh(slot.since)) }),
       h('span', { class: entry.held.length ? 'name-unique' : '', 'data-item': entry.held[0]?.name ?? entry.full }, entry.name),
-      h('small', null, entry.held.length ? `from ${giverText(entry.held[0].name)}` : money(entry.price))))),
+      entry.held.length ? h('div', { class: 'from' }, giverNames(givers(app.catalog.item(entry.held[0].name)), 2)) : h('small', null, money(entry.price))))),
     !list.length && h('p', null, 'Nothing here.'),
     list.length > ui.limit && h('p', null, h('button', { type: 'button', onclick: () => { ui.limit += 120; render(); } }, `Show more (${count(list.length - ui.limit)} left)`)));
 }
@@ -880,14 +882,14 @@ function contributionRows() {
 // "under 0.1" would be misleading when nothing moved at all.
 const worth = value => (value ? money(value) : '0');
 const net = value => h('span', { class: value > 0 ? 'up' : value < 0 ? 'down' : 'quiet' }, value ? money(value, true) : '0');
-// Two bars for a member. A full bar is everything the whole guild put in, or took out.
+// Two bars for a member, on one scale so that they can be compared. A full bar
+// is everything the whole guild put in, or took out if that was more.
 function flows(row, rows, takenLabel) {
-  const bar = (label, side, what, color) => {
-    const part = row[side] / (rows.reduce((sum, other) => sum + other[side], 0) || 1);
-    return h('div', { class: 'flow', title: `${share(part)} of everything the guild ${what}` }, h('span', null, label),
-      h('i', { vars: { '--part': percent(part), '--fill': color } }), h('span', { class: 'num' }, worth(row[side])));
-  };
-  return [bar('Put in', 'in', 'put in', 'var(--up)'), bar(takenLabel, 'out', 'took out', 'var(--down)')];
+  const [added, taken] = ['in', 'out'].map(side => rows.reduce((sum, other) => sum + other[side], 0));
+  const full = Math.max(added, taken) || 1;
+  const bar = (label, value, color) => h('div', { class: 'flow', title: `Worth ${share(value / full)} of everything the guild ${taken > added ? 'took out' : 'put in'}` },
+    h('span', null, label), h('i', { vars: { '--part': value ? `max(3px, ${percent(value / full)})` : '0', '--fill': color } }), h('span', { class: 'num' }, worth(value)));
+  return [bar('Put in', row.in, 'var(--up)'), bar(takenLabel, row.out, 'var(--down)')];
 }
 
 // A stack of 10 counts as 10 items.

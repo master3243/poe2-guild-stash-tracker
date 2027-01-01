@@ -130,7 +130,8 @@ main { flex: 1; padding-bottom: 3rem; }
 .card .flavour { color: var(--unique); font-style: italic; white-space: pre-line; }
 .card .text { white-space: pre-line; color: var(--dim); }
 .card .worth { font-size: 1.15rem; }
-.card .split { height: 0.6rem; margin: 0.3rem 0 0.4rem; } .card .names { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.1rem 1rem; }
+.card .split { height: 0.6rem; margin: 0.3rem 0 0.4rem; } .names { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.1rem 1rem; }
+.from { width: 100%; font-size: 0.95rem; line-height: 1.25; } .from .split { height: 0.4rem; margin: 0.25rem 0; } .from .who { overflow-wrap: anywhere; text-align: left; } .from .who svg { width: 1.1rem; height: 1.3rem; }
 #tip { position: fixed; inset: 0 auto auto 0; margin: 0; padding: 0; border: 0; overflow: visible; color: inherit; background: none; width: max-content; max-width: min(25rem, calc(100vw - 1rem)); pointer-events: none; box-shadow: 0 12px 40px #000e; }
 dialog { width: min(38rem, calc(100vw - 1.5rem)); max-height: calc(100dvh - 2rem); padding: 0; color: inherit; background: #0c0a08; border: 1px solid var(--bronze); overflow-y: auto; }
 dialog::backdrop { background: #000b; }
