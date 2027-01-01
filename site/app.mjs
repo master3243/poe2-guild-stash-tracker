@@ -1,6 +1,6 @@
 import {
   bestGemLevel, classWeapons, collection, contributions, createCatalog, gearGroup, gemInfo, gemRequirement, netByName, ownership, parseCopiedItem, parseStash, replay, sessions, suits, tabLayout,
-} from './model.mjs?v=0.6.1';
+} from './model.mjs?v=0.6.2';
 
 const $ = id => document.getElementById(id);
 const DATA_POLL = 60_000;
@@ -426,7 +426,7 @@ function bubbles(net, columns = false) {
 }
 
 // One visit to the stash. Clicking it shows which tabs were used.
-function haul(session, { max = 12, glow, opened = false } = {}) {
+function haul(session, { max = 12, opened = false } = {}) {
   const value = ([name, delta]) => Math.abs(app.catalog.value(name, delta));
   const sorted = net => [...net].sort((a, b) => value(b) - value(a));
   const cells = (net, all) => strip(net.map(([name, delta]) => ({ name, delta })), max, all);
@@ -471,7 +471,7 @@ function haul(session, { max = 12, glow, opened = false } = {}) {
   card.drawNew = () => {
     const isNew = unread(session);
     tag.hidden = !isNew;
-    card.classList.toggle('new', glow ?? isNew);
+    card.classList.toggle('new', isNew);
   };
   card.drawNew();
   return card;
@@ -505,7 +505,7 @@ document.addEventListener('pointerdown', event => {
   if (open && !open.contains(event.target)) open.classList.remove('open');
 });
 
-// The latest visits, with the ones in the chosen period lit up. A period that
+// The latest visits, and how many are in the chosen period. A period that
 // ended a while ago starts the list at its own last visit.
 function recentActivity(redraw) {
   const [from, to] = periodRange(spans.overview);
@@ -517,7 +517,7 @@ function recentActivity(redraw) {
   return [
     h('p', { class: 'quiet' }, `${periodText(spans.overview)}: ${found ? plural(found, 'visit') : 'no visits'}`),
     start > 0 ? h('button', { type: 'button', onclick: () => { ui.recentNewer = true; ui.recentLimit += start; redraw(); } }, `Show ${plural(start, 'newer visit')}`) : '',
-    ...shown.map(session => haul(session, { max: 10, glow: inside(session) })),
+    ...shown.map(session => haul(session, { max: 10 })),
     left > 0 ? h('button', { type: 'button', class: 'more', onclick: () => { ui.recentLimit += 10; redraw(); } }, `See more (${count(left)} left)`) : '',
   ];
 }
@@ -1595,7 +1595,7 @@ function openUpdate(events) {
   const dialog = $('breakdown');
   dialog.replaceChildren(closeButton(dialog),
     h('header', null, h('h2', null, 'New in the stash')),
-    h('div', { class: 'body update' }, sessions(events).map(session => haul(session, { max: 24, glow: false, opened: true })),
+    h('div', { class: 'body update' }, sessions(events).map(session => haul(session, { max: 24, opened: true })),
       h('p', null, h('a', { href: link({ view: 'activity' }), onclick: () => dialog.close() }, 'All activity'))));
   if (!dialog.open) dialog.showModal();
   dialog.scrollTop = 0;

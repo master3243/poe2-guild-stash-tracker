@@ -196,7 +196,7 @@ dialog .body li { display: flex; justify-content: space-between; gap: 1rem; padd
 .chart output b { display: block; font-size: 1.1rem; }
 
 .haul { padding: 0.8rem 0; border-top: 1px solid var(--line); display: grid; gap: 0.55rem; }
-.haul:first-of-type { border-top: 0; padding-top: 0; }
+.haul:first-of-type { border-top: 0; padding-top: 0; } p.quiet + .haul:not(.new) { padding-top: 0.5rem; }
 .haul { container-type: inline-size; cursor: pointer; } .haul:hover > .line .arrow { color: var(--gold); }
 .haul .line { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 0.35rem 0.75rem; }
 .bubbles { display: flex; flex-wrap: wrap; justify-content: end; gap: 0.3rem 0.4rem; } .bubbles .moved { margin: 0; min-width: 4.1em; text-align: center; }
