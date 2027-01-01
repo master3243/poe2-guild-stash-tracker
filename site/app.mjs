@@ -1,6 +1,6 @@
 import {
   bestGemLevel, classWeapons, collection, contributions, createCatalog, gearGroup, gemInfo, gemRequirement, netByName, ownership, parseCopiedItem, parseStash, replay, sessions, suits, tabLayout,
-} from './model.mjs?v=0.5.27';
+} from './model.mjs?v=0.5.28';
 
 const $ = id => document.getElementById(id);
 const DATA_POLL = 60_000;
@@ -385,9 +385,10 @@ function haul(session, { max = 12, expand = false } = {}) {
   const actions = items.length
     ? [added > 0 && moved(added), added > 0 && taken > 0 && ' ', taken > 0 && moved(-taken), added + taken === 1 ? ' item' : ' items']
     : session.events.some(event => !event.known) ? 'changed stacks' : 'tidied up';
-  return h('article', { class: `haul${fresh(session.end) && session.who !== me ? ' new' : ''}` },
+  const isNew = fresh(session.end) && session.who !== me;
+  return h('article', { class: `haul${isNew ? ' new' : ''}` },
     h('div', { class: 'line' },
-      h('p', null, person(session.who), ' ', actions, ` in ${[...session.tabs].join(', ')}`),
+      h('p', null, person(session.who), ' ', actions, ` in ${[...session.tabs].join(', ')}`, isNew && h('span', { class: 'new-tag', title: 'Since your last visit' }, 'New')),
       h('p', { class: 'quiet' }, worth !== 0 && h('span', { class: `num ${worth > 0 ? 'up' : 'down'}` }, money(worth, true)), ' ', h('time', { title: new Date(session.end).toLocaleString() }, ago(session.end)))),
     items.length > 0 && strip(items, max),
     expand && h('details', null, h('summary', null, `Every movement (${count(session.events.length)})`),
