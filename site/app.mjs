@@ -1,6 +1,6 @@
 import {
   bestGemLevel, classWeapons, collection, contributions, createCatalog, gearGroup, gemInfo, gemRequirement, netByName, ownership, parseCopiedItem, parseStash, replay, sessions, suits, tabLayout,
-} from './model.mjs?v=0.5.28';
+} from './model.mjs?v=0.5.29';
 
 const $ = id => document.getElementById(id);
 const DATA_POLL = 60_000;
@@ -502,7 +502,7 @@ function worthLayers(points) {
 }
 
 function worthChart() {
-  const points = [...app.series, { ...app.series.at(-1), time: Math.max(Date.now(), app.series.at(-1).time), worth: app.worth }];
+  const points = [...app.series, { ...app.series.at(-1), time: Math.max(Date.now(), app.series.at(-1).time + 1), worth: app.worth }];
   const layers = worthLayers(points);
   const key = item => h('span', { class: 'key' }, h('i'), item.label);
   const peak = Math.max(...points.map(point => point.worth), 1e-9);
@@ -512,7 +512,8 @@ function worthChart() {
   const box = h('figure', { class: 'chart' }, graph, readout);
   box.style.margin = '0';
   const first = points[0].time;
-  const span = points.at(-1).time - first || 1;
+  const last = app.series.at(-1).time;
+  const now = points.at(-1).time;
   const height = 240;
   const pad = { left: 66, right: 12, top: 14, bottom: 26 };
   const step = [0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000].find(size => peak * unit / size <= 4) ?? 10_000;
@@ -523,7 +524,12 @@ function worthChart() {
   function draw() {
     const width = box.clientWidth;
     if (!width) return;
-    x = time => pad.left + (time - first) / span * (width - pad.left - pad.right);
+    // What the stash holds now gets room to be seen, however recent the last movement.
+    const room = width - pad.left - pad.right;
+    const tail = Math.max(room * 0.06, 36, room * (now - last) / (now - first || 1));
+    x = time => (time > last
+      ? width - pad.right - tail * (now - time) / (now - last)
+      : pad.left + (time - first) / (last - first || 1) * (room - tail));
     let path = `M${x(first)} ${y(0)}`;
     for (const point of points) path += `H${x(point.time).toFixed(1)}V${y(point.worth).toFixed(1)}`;
     const text = (at, label, attributes) => Object.assign(svg('text', { ...at, ...attributes }), { textContent: label });
