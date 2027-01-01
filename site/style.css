@@ -49,6 +49,9 @@ input::placeholder { color: #94886f; }
 :focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
 .quiet { color: var(--dim); }
 .num { font-weight: 700; white-space: nowrap; }
+.money { white-space: nowrap; }
+.money .orb { filter: brightness(1.35); }
+.orb { width: 1.3em; height: 1.3em; margin-left: 0.15em; object-fit: contain; vertical-align: -0.3em; }
 .up { color: var(--up); }
 .down { color: var(--down); }
 
@@ -128,7 +131,7 @@ main { flex: 1; padding-bottom: 3rem; }
 /* Overview */
 .hero { display: grid; grid-template-columns: minmax(15rem, 21rem) minmax(0, 1fr); gap: 1rem 2rem; align-items: center; background: radial-gradient(38rem 20rem at 12% 40%, #4a3210, transparent 75%) border-box no-repeat, var(--panel); }
 .hero .figure { display: flex; align-items: center; gap: 0.75rem; font-family: var(--caps); font-size: clamp(2.8rem, 6vw, 4.2rem); line-height: 1; white-space: nowrap; }
-.hero .figure img { width: 1.05em; height: 1.05em; }
+.hero .figure .orb { width: 1.05em; height: 1.05em; margin: 0; }
 .hero dl { display: grid; grid-template-columns: auto 1fr; gap: 0.1rem 0.9rem; margin: 0.9rem 0 0; }
 .hero dt { color: var(--dim); } .hero dd { margin: 0; }
 .chart { position: relative; }

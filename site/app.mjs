@@ -1,6 +1,6 @@
 import {
   bestGemLevel, collection, createCatalog, gemInfo, gemRequirement, netByName, parseCopiedItem, parseLog, replay, sessions, tabLayout, worthSeries,
-} from './model.mjs?v=0.4.0';
+} from './model.mjs?v=0.4.1';
 
 const $ = id => document.getElementById(id);
 const DATA_POLL = 60_000;
@@ -91,12 +91,28 @@ function ago(time) {
   return `${plural(Math.round(minutes / 1440), 'day')} ago`;
 }
 
-function money(divine, signed = false) {
+const orbs = { ex: ['Exalted Orb', 'exalted'], div: ['Divine Orb', 'divine'] };
+function orb(unit) {
+  const [name, word] = orbs[unit];
+  const { icon } = app.catalog.item(name);
+  if (!icon) return ` ${unit}`;
+  const image = h('img', { class: 'orb', src: icon, alt: ` ${word}`, title: word });
+  image.addEventListener('error', () => image.replaceWith(` ${unit}`), { once: true });
+  return image;
+}
+
+function amount(divine, signed = false) {
   const size = Math.abs(divine);
   const exalted = size * (app.catalog.exalted ?? 0);
-  const text = size >= 1 ? `${trim(size)} div` : exalted >= 0.1 ? `${trim(exalted)} ex` : 'under 0.1 ex';
-  return `${divine < 0 ? '−' : signed ? '+' : ''}${text}`;
+  const text = size >= 1 ? trim(size) : exalted >= 0.1 ? trim(exalted) : 'under 0.1';
+  return [`${divine < 0 ? '−' : signed ? '+' : ''}${text}`, size >= 1 ? 'div' : 'ex'];
 }
+function money(divine, signed) {
+  const [text, unit] = amount(divine, signed);
+  return h('span', { class: 'money' }, text, orb(unit));
+}
+// For places that can only hold text.
+const moneyText = divine => amount(divine).join(' ');
 
 function toast(text) {
   const note = h('p', null, text);
@@ -191,7 +207,7 @@ function card(name) {
     item.text && h('section', { class: 'text' }, item.text),
     item.flavour && h('section', { class: 'flavour' }, item.flavour),
     h('section', null,
-      item.price !== null && h('div', { class: 'worth' }, h('span', { class: 'num' }, money(item.price)), ' each', total > 1 && `, ${money(item.price * total)} for all ${count(total)}`),
+      item.price !== null && h('div', { class: 'worth' }, h('span', { class: 'num' }, money(item.price)), ' each', total > 1 && [', ', money(item.price * total), ` for all ${count(total)}`]),
       item.price !== null && item.thin && h('div', { class: 'quiet' }, 'Rarely traded, so this price is rough'),
       h('div', { class: total ? 'up' : 'quiet' }, total ? `${count(total)} in the stash: ${[...new Set(stock.map(slot => slot.tab))].join(', ')}` : 'Not in the stash')));
 }
@@ -330,13 +346,13 @@ function overview() {
       h('div', null,
         h('h2', null, priced ? 'The stash is worth' : 'The stash holds'),
         priced
-          ? h('p', { class: 'figure' }, (app.worth >= 1 ? app.worth : app.worth * catalog.exalted).toLocaleString(undefined, { maximumFractionDigits: 1 }), h('img', { src: catalog.item(app.worth >= 1 ? 'Divine Orb' : 'Exalted Orb').icon, alt: app.worth >= 1 ? 'divine' : 'exalted' }))
+          ? h('p', { class: 'figure' }, (app.worth >= 1 ? app.worth : app.worth * catalog.exalted).toLocaleString(undefined, { maximumFractionDigits: 1 }), orb(app.worth >= 1 ? 'div' : 'ex'))
           : h('p', { class: 'figure' }, count(slots.length), ' items'),
         h('dl', null,
-          priced && app.worth >= 1 && [h('dt', null, 'In exalted'), h('dd', null, count(Math.round(app.worth * catalog.exalted)))],
+          priced && app.worth >= 1 && [h('dt', null, 'In exalted'), h('dd', null, h('span', { class: 'money' }, count(Math.round(app.worth * catalog.exalted)), orb('ex')))],
           h('dt', null, 'Holding'), h('dd', null, `${plural(slots.length, 'stack')} in ${plural(app.tabs.length, 'tab')}`),
           Math.abs(grown) * (catalog.exalted ?? 0) >= 0.1 && [h('dt', null, 'Since last visit'), h('dd', { class: grown > 0 ? 'up' : 'down' }, money(grown, true))],
-          priced && [h('dt', null, '1 divine'), h('dd', null, `${count(Math.round(catalog.exalted))} exalted`)])),
+          priced && [h('dt', null, h('span', { class: 'money' }, '1', orb('div'))), h('dd', null, h('span', { class: 'money' }, count(Math.round(catalog.exalted)), orb('ex')))])),
       priced && app.series.length > 1 ? worthChart() : null),
     h('div', { class: 'columns' },
       h('div', { class: 'stackup' },
@@ -393,7 +409,7 @@ function worthChart() {
   const points = [...app.series, { time: Math.max(Date.now(), app.series.at(-1).time), worth: app.worth }];
   const peak = Math.max(...points.map(point => point.worth), 1e-9);
   const unit = peak >= 1 ? 1 : app.catalog.exalted;
-  const graph = svg('svg', { role: 'img', 'aria-label': `Stash value from ${day(points[0].time)} to now, at today’s prices. It ends at ${money(app.worth)}.`, tabindex: 0 });
+  const graph = svg('svg', { role: 'img', 'aria-label': `Stash value from ${day(points[0].time)} to now, at today’s prices. It ends at ${moneyText(app.worth)}.`, tabindex: 0 });
   const readout = h('output', { hidden: true });
   const box = h('figure', { class: 'chart' }, graph, readout);
   box.style.margin = '0';
@@ -459,7 +475,7 @@ function worthChart() {
   new ResizeObserver(draw).observe(box);
 
   const days = new Map(app.series.map(item => [day(item.time), item.worth]));
-  return h('div', null, h('p', { class: 'quiet' }, `Value over time in ${unit === 1 ? 'divine' : 'exalted'}, at today’s prices`), box,
+  return h('div', null, h('p', { class: 'quiet' }, 'Value over time in', orb(unit === 1 ? 'div' : 'ex'), ' at today’s prices'), box,
     h('details', null, h('summary', null, 'Show by day'), h('table', { class: 'rows' }, h('tbody', null, [...days].reverse().slice(0, 30).map(([name, worth]) => h('tr', null, h('td', null, name), h('td', { class: 'r num' }, money(worth))))))));
 }
 
@@ -498,7 +514,7 @@ function tabContents(tab, matches) {
   const worth = tab.items.reduce((sum, slot) => sum + catalog.value(slot.name, slot.qty), 0);
   const last = app.events.findLast(event => event.tab === tab.name);
   const summary = h('div', { class: 'head' }, h('h2', null, tab.name), h('p', { class: 'quiet' },
-    [plural(tab.items.length, 'stack'), worth && `worth ${money(worth)}`, last && `last used ${ago(last.time)} by ${shortName(last.who)}`].filter(Boolean).join(', ')));
+    plural(tab.items.length, 'stack'), worth > 0 && [', worth ', money(worth)], last && `, last used ${ago(last.time)} by ${shortName(last.who)}`));
   const slotCell = (slot, extra) => cell(slot.name, { qty: slot.qty, dim: !matches(slot.name), isNew: fresh(slot.touched), ...extra });
   if (!tab.items.length) return h('div', null, summary, h('p', { class: 'quiet' }, 'Nothing here right now.'));
 
@@ -575,7 +591,7 @@ function uniques() {
       })], value => set('kind', value)),
       select('Sort by', ui.sort, [['price', 'Cheapest'], ['dear', 'Most valuable'], ['level', 'Level'], ['name', 'Name'], ['newest', 'Newest find']], value => set('sort', value)),
       ui.show === 'missing' && list.length > 0 && h('button', { type: 'button', onclick: () => copy(list.map(entry => entry.name).join('\n'), `Copied ${plural(list.length, 'name')}.`) }, 'Copy this list')),
-    ui.show === 'missing' && h('p', { class: 'quiet' }, `${plural(list.length, 'unique')} to go${ui.kind ? ` in ${ui.kind}` : ''}. Buying them all would cost about ${money(missingCost)}.`),
+    ui.show === 'missing' && h('p', { class: 'quiet' }, `${plural(list.length, 'unique')} to go${ui.kind ? ` in ${ui.kind}` : ''}. Buying them all would cost about `, money(missingCost), '.'),
     h('div', { class: 'tiles' }, list.slice(0, ui.limit).map(entry => h('div', { class: `tile tall${entry.held.length ? '' : ' missing'}` },
       cell(entry.held[0]?.name ?? entry.full, { qty: entry.held.length, isNew: entry.held.some(slot => fresh(slot.since)) }),
       h('span', { class: entry.held.length ? 'name-unique' : '' }, entry.name),
@@ -699,12 +715,13 @@ function judge(copied) {
     if (copied.unidentified) return 'Identify it first, then copy it again.';
     if (!entry) return `${copied.title} isn’t on the list of traded uniques.`;
     return entry.held.length
-      ? `The guild already has ${entry.name}, from ${shortName(entry.held[0].by)}. It sells for about ${money(entry.price)}.`
-      : `The guild doesn’t have ${entry.name} yet. Put it in the stash. It sells for about ${money(entry.price)}.`;
+      ? [`The guild already has ${entry.name}, from ${shortName(entry.held[0].by)}. It sells for about `, money(entry.price), '.']
+      : [`The guild doesn’t have ${entry.name} yet. Put it in the stash. It sells for about `, money(entry.price), '.'];
   }
   const qty = app.slots.filter(slot => slot.name === copied.name).reduce((sum, slot) => sum + slot.qty, 0);
   const { price } = app.catalog.item(copied.name);
-  return `${qty ? `The guild has ${count(qty)} of these.` : 'The guild has none of these.'}${price === null ? '' : ` Yours ${copied.qty === 1 ? 'is' : 'are'} worth about ${money(price * copied.qty)}.`}`;
+  return [qty ? `The guild has ${count(qty)} of these.` : 'The guild has none of these.',
+    price !== null && [` Yours ${copied.qty === 1 ? 'is' : 'are'} worth about `, money(price * copied.qty), '.']];
 }
 
 function checkCopied(text) {
