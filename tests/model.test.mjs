@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { bestGemLevel, classWeapons, collection, contributions, createCatalog, gearGroup, netByName, ownership, parseCopiedItem, parseLog, parseStack, replay, sessions, suits, tabLayout } from '../site/model.mjs';
-import { reusable } from '../src-market/build.mjs';
+import { dollarPrices, reusable } from '../src-market/build.mjs';
 
 const head = '\uFEFFDate,Id,League,Account,Action,Stash,Item,X,Y\r\n';
 let nextId = 10;
@@ -249,4 +249,12 @@ test('only recent prices made by the same code are reused', async () => {
   assert.equal(reusable({ ...made(1), builder: 'other' }, now), false);
   assert.equal(reusable({ builder }, now), false);
   assert.equal(reusable(null, now), false);
+});
+
+test('the dollar price of a divine is read for the right league', () => {
+  const listing = 'x:{title:"New League Hardcore > Divine Orb",q:1,display_price:"0.12",display_currency:"USD"},{title:"New League Standard > Divine Orb",q:0,display_price:"0.035",display_currency:"USD"}';
+  const shop = '<div data-poe2-orb="divine_orb"><h2>Divine Orb</h2><div data-unit="0.064" data-pack="100"></div></div> New League';
+  assert.deepEqual(dollarPrices([listing, shop], 'New League'), [0.035, 0.064]);
+  assert.deepEqual(dollarPrices([listing, shop], 'Next League'), []);
+  assert.deepEqual(dollarPrices([listing.replaceAll('USD', 'EUR'), undefined], 'New League'), []);
 });

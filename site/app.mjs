@@ -1,6 +1,6 @@
 import {
   bestGemLevel, classWeapons, collection, contributions, createCatalog, gearGroup, gemInfo, gemRequirement, netByName, ownership, parseCopiedItem, parseStash, replay, sessions, suits, tabLayout,
-} from './model.mjs?v=0.5.32';
+} from './model.mjs?v=0.5.33';
 
 const $ = id => document.getElementById(id);
 const DATA_POLL = 60_000;
@@ -410,6 +410,16 @@ const percent = value => `${Math.max(0, Math.min(100, value * 100)).toFixed(1)}%
 
 /* ---------- Overview ---------- */
 
+// A wild guess at what the stash would sell for, or nothing when it is too old.
+function dollarGuess() {
+  const { low, high, at } = app.market?.dollars ?? {};
+  if (!low || Date.now() - Date.parse(at) > 7 * 24 * 3_600_000) return null;
+  const each = [...new Set([low, high])].map(value => `$${Number(value.toPrecision(2))}`).join(' to ');
+  const guess = Number((app.worth * Math.sqrt(low * high)).toPrecision(2));
+  return guess >= 0.01 && h('span', { title: `Just for fun: a divine goes for about ${each} online, checked ${day(Date.parse(at))}` },
+    `≈ $${guess < 10 ? guess.toFixed(2) : count(guess)}`);
+}
+
 function overview() {
   const { catalog, slots, events } = app;
   const priced = catalog.exalted !== null;
@@ -436,7 +446,7 @@ function overview() {
         h('h2', null, priced ? 'The stash is worth' : 'The stash holds'),
         priced
           ? h('p', { class: 'figure' }, (app.worth >= 1 ? app.worth : app.worth * catalog.exalted).toLocaleString(undefined, { maximumFractionDigits: 1 }), orb(app.worth >= 1 ? 'div' : 'ex'),
-            app.worth >= 1 && h('span', { class: 'also' }, '= ', count(Math.round(app.worth * catalog.exalted)), orb('ex')))
+            app.worth >= 1 && h('span', { class: 'also' }, h('span', null, '= ', count(Math.round(app.worth * catalog.exalted)), orb('ex')), dollarGuess()))
           : h('p', { class: 'figure' }, count(slots.length), ' items'),
         h('dl', null,
           h('dt', null, 'Holding'), h('dd', null, `${plural(slots.length, 'stack')} in ${plural(app.tabs.length, 'tab')}`),

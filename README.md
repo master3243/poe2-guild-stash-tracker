@@ -1,7 +1,7 @@
 Dashboard: https://master3243.github.io/poe2-guild-stash-tracker/
 
 - `export.cmd` reads new guild stash history and publishes it, encrypted.
-- `src-market/build.mjs` fetches public prices and item data. The deploy runs it on every push, every publish, and every three hours, and reuses the prices on the site while they are under an hour old.
+- `src-market/build.mjs` fetches public prices and item data. The deploy runs it on every push, every publish, and every three hours, and reuses the prices on the site while they are under an hour old. Once a day it also looks up a rough dollar price of a divine, just for fun.
 - `site/model.mjs` replays the history to work out what is in the stash now. `node --test tests/` checks it.
 
 To try the site locally, run `node src-market/build.mjs site/market.json`, put a `stash.csv.gz.enc` in `site/`, and serve that folder.

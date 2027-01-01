@@ -25,22 +25,47 @@ const skippedClasses = /^(QuestItem|HiddenItem|AtlasUpgradeItem|Heist|Microtrans
 
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-async function getJson(url) {
+async function get(url, accept, read) {
   // Go easy on the sites that give us this for free.
   await pause(100);
   for (let attempt = 0; ; attempt++) {
     try {
       const response = await fetch(url, {
-        headers: { Accept: 'application/json', 'User-Agent': 'guild-stash-dashboard/1.0' },
+        headers: { Accept: accept, 'User-Agent': 'guild-stash-dashboard/1.0' },
         signal: AbortSignal.timeout(30_000),
       });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      return await response.json();
+      return await read(response);
     } catch (error) {
       if (attempt === 2) throw new Error(`${url}: ${error.message}`);
       await pause(2000 * (attempt + 1));
     }
   }
+}
+
+const getJson = url => get(url, 'application/json', response => response.json());
+const getPage = url => get(url, 'text/html', response => response.text());
+
+// What one divine sells for in dollars, read from a shop's page. For fun only.
+const DAY = 24 * 60 * 60_000;
+const escaped = text => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const shops = [
+  ['https://www.g2g.com/categories/path-of-exile-2-currency', (page, league) =>
+    new RegExp(`title:"${escaped(league)} Standard > Divine Orb"[^{}]*?display_price:"([\\d.]+)",display_currency:"USD"`).exec(page)?.[1]],
+  ['https://timesaver.gg/products/poe-2-divine-orb', (page, league) =>
+    page.includes(league) && /data-poe2-orb="divine_orb"[^]{0,600}?data-unit="([\d.]+)"/.exec(page)?.[1]],
+];
+export function dollarPrices(pages, league) {
+  return shops.map(([, find], index) => Number(pages[index] && find(pages[index], league))).filter(price => price > 0 && price < 100);
+}
+
+async function dollars(league, last) {
+  if (last && Date.now() - Date.parse(last.at) < DAY) return last;
+  const pages = [];
+  for (const [url] of shops) pages.push(await getPage(url).catch(error => console.warn(`No dollar price. ${error.message}`)));
+  const prices = dollarPrices(pages, league);
+  console.log(`Dollar prices of a divine: ${prices.join(', ') || 'none'}`);
+  return prices.length ? { low: Math.min(...prices), high: Math.max(...prices), at: new Date().toISOString() } : last ?? null;
 }
 
 // "[EnergyShield|Energy Shield]" is a link in the game. Keep only its visible text.
@@ -68,7 +93,7 @@ export function reusable(market, now = Date.now()) {
   return market?.builder === builder && age >= 0 && age < MAX_AGE;
 }
 
-async function build() {
+async function build(live) {
   const { economyLeagues } = await getJson(`${ninja}/data/index-state`);
   const league = economyLeagues.find(item => item.name === process.env.POE_LEAGUE) ??
     economyLeagues.find(item => item.indexed && !item.hardcore) ?? economyLeagues[0];
@@ -105,7 +130,7 @@ async function build() {
   }
   return {
     builder, league: league.name, leaguePath: league.url, at: new Date().toISOString(), stashAt: process.env.STASH_AT || null,
-    rates: { exalted: rates.exalted, chaos: rates.chaos }, items, uniques, bases,
+    rates: { exalted: rates.exalted, chaos: rates.chaos }, dollars: await dollars(league.name, live?.dollars), items, uniques, bases,
   };
 }
 
@@ -115,7 +140,7 @@ async function main() {
   const reused = live && { ...live, stashAt: process.env.STASH_AT || null };
   let market;
   try {
-    market = reusable(live) ? reused : await build();
+    market = reusable(live) ? reused : await build(live);
   } catch (error) {
     // Old prices are better than no deploy. The dashboard shows their age.
     console.warn(`::warning::Could not refresh prices. ${error.message}`);
