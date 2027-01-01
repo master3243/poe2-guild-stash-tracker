@@ -3,7 +3,8 @@ const status = byId('status');
 const form = byId('unlock');
 const keyInput = byId('key');
 const refresh = byId('refresh');
-const sessionKeyName = 'poe2-guild-stash-tracker:key';
+const storageKeyName = 'poe2-guild-stash-tracker:key';
+const keyStores = ['localStorage', 'sessionStorage'];
 let currentKey;
 let loadVersion = 0;
 
@@ -91,10 +92,12 @@ async function load(key) {
     const updated = response.headers.get('Last-Modified');
     status.textContent = `Upload ${version}${updated ? ` · Published ${new Date(updated).toLocaleString()}` : ''}`;
     currentKey = key;
-    try {
-      sessionStorage.setItem(sessionKeyName, key);
-    } catch {
-      // The dashboard can still use the key in memory when browser storage is unavailable.
+    for (const store of keyStores) {
+      try {
+        window[store].setItem(storageKeyName, key);
+      } catch {
+        // Keep the key in memory if this storage is unavailable.
+      }
     }
     keyInput.value = '';
     form.hidden = true;
@@ -115,11 +118,15 @@ form.addEventListener('submit', event => {
 });
 refresh.addEventListener('click', () => void load(currentKey));
 function savedKey() {
-  try {
-    return sessionStorage.getItem(sessionKeyName);
-  } catch {
-    return null;
+  for (const store of keyStores) {
+    try {
+      const key = window[store].getItem(storageKeyName);
+      if (key) return key;
+    } catch {
+      // Try the next storage if this one is unavailable.
+    }
   }
+  return null;
 }
 
 function unlockFromLink() {
