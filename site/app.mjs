@@ -1,6 +1,6 @@
 import {
   bestGemLevel, collection, contributions, createCatalog, gemInfo, gemRequirement, netByName, parseCopiedItem, parseLog, replay, sessions, tabLayout, worthSeries,
-} from './model.mjs?v=0.5.14';
+} from './model.mjs?v=0.5.15';
 
 const $ = id => document.getElementById(id);
 const DATA_POLL = 60_000;
@@ -456,7 +456,7 @@ function worthChart() {
   const first = points[0].time;
   const span = points.at(-1).time - first || 1;
   const height = 240;
-  const pad = { left: 44, right: 12, top: 14, bottom: 26 };
+  const pad = { left: 66, right: 12, top: 14, bottom: 26 };
   const step = [0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000].find(size => peak * unit / size <= 4) ?? 10_000;
   const top = Math.ceil(peak * unit / step) * step;
   let x;
@@ -474,6 +474,8 @@ function worthChart() {
       const level = height - pad.bottom - value / top * (height - pad.top - pad.bottom);
       parts.push(svg('line', { class: 'grid', x1: pad.left, x2: width - pad.right, y1: level, y2: level }), text({ x: pad.left - 8, y: level + 4 }, trim(value), { 'text-anchor': 'end' }));
     }
+    const middle = (pad.top + height - pad.bottom) / 2;
+    parts.push(text({ x: 14, y: middle, transform: `rotate(-90 14 ${middle})` }, `${unit === 1 ? 'Divine' : 'Exalted'} at today’s prices`, { 'text-anchor': 'middle' }));
     // Label whole days, as many as fit, and always the present.
     const midnights = [];
     for (const date = new Date(new Date(first).setHours(24, 0, 0, 0)); date.getTime() < points.at(-1).time; date.setDate(date.getDate() + 1)) midnights.push(date.getTime());
@@ -541,7 +543,7 @@ function worthChart() {
   new ResizeObserver(draw).observe(box);
 
   const days = new Map(app.series.map(item => [day(item.time), item]));
-  return h('div', null, h('p', { class: 'quiet' }, 'Value over time in', orb(unit === 1 ? 'div' : 'ex'), ' at today’s prices, by who put it in'), box,
+  return h('div', null, box,
     legend,
     h('details', null, h('summary', null, 'Show by day'), h('ul', { class: 'days' }, [...days].reverse().slice(0, 30).map(([name, at]) => {
       const present = layers.filter(item => item.worth(at)).sort((a, b) => b.worth(at) - a.worth(at));
