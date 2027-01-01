@@ -9,7 +9,12 @@ if errorlevel 1 goto finish
 "%stash_gh%" api --method POST repos/master3243/poe2-guild-stash-tracker/pages -f build_type=workflow --silent
 if errorlevel 1 "%stash_gh%" api --method PUT repos/master3243/poe2-guild-stash-tracker/pages -f build_type=workflow --silent
 if errorlevel 1 goto finish
-node "%~dp0publish.mjs"
+where py >nul 2>&1
+if errorlevel 1 (
+    python -B "%~dp0sync_guild_stash.py" --publish-only
+) else (
+    py -3 -B "%~dp0sync_guild_stash.py" --publish-only
+)
 :finish
 set "stash_result=%errorlevel%"
 echo.

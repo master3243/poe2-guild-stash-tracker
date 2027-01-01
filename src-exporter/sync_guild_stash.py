@@ -2,19 +2,22 @@
 
 import json
 import msvcrt
+import os
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import webbrowser
 from datetime import datetime, timezone
 from pathlib import Path
 
-from fetch_guild_stash import ORIGIN, ExportError, GuildHistory, get_session, movements, write_export, year_ago
+from fetch_guild_stash import ORIGIN, ExportError, GuildAccessError, GuildHistory, get_session, movements, write_export, year_ago
+from windows_credentials import read_credential, save_credential
 
 
 ROOT = Path(__file__).resolve().parents[1]
-CSV_NAME = "guild_stash_history.csv"
+CSV_NAME = "stash.csv"
 
 
 class SanityError(Exception):
@@ -110,6 +113,42 @@ def fetch_new(history, now, entries):
     return sorted(new_entries, key=event_key)
 
 
+def fetch_with_session(guild, now, entries):
+    if os.environ.get("POESESSID"):
+        return fetch_new(GuildHistory(guild, get_session()), now, entries)
+
+    target = f"PoE2 Guild Stash/{guild}"
+    try:
+        saved = read_credential(target)
+    except (OSError, UnicodeError):
+        print("Could not read the saved cookie. Paste a current one.", file=sys.stderr)
+        saved = None
+
+    if saved:
+        print("Using saved POESESSID.", flush=True)
+        try:
+            return fetch_new(GuildHistory(guild, saved), now, entries)
+        except GuildAccessError:
+            print("Saved cookie was rejected. Paste a current one.", file=sys.stderr)
+
+    url = f"{ORIGIN}/guild/profile/{guild}/stash-history"
+    try:
+        opened = webbrowser.open_new_tab(url)
+    except (webbrowser.Error, OSError):
+        opened = False
+    if not opened:
+        print(f"Guild history: {url}")
+    print("Firefox: F12 > Storage > Cookies. Copy POESESSID.")
+    session = get_session()
+    new_entries = fetch_new(GuildHistory(guild, session), now, entries)
+    if sys.stdin.isatty() and input("Remember this cookie in Windows Credential Manager? [y/N] ").strip().lower() in {"y", "yes"}:
+        try:
+            save_credential(target, session)
+        except OSError:
+            print("Could not save the cookie. This export can still finish.", file=sys.stderr)
+    return new_entries
+
+
 def save_archive(config_path, raw_directory, csv_path, config, entries, new_entries):
     all_entries = entries + new_entries
     with tempfile.TemporaryDirectory(prefix=".stash-sync-", dir=csv_path.parent) as directory:
@@ -151,7 +190,53 @@ def save_archive(config_path, raw_directory, csv_path, config, entries, new_entr
             raise
 
 
-def sync(root, *, publish=False):
+def migrate_export_files(config_path, csv_path, config):
+    output = config_path.parent
+    old_key = output / "dashboard-key.txt"
+    old_publication = output / "publication.json"
+    old_csv = output / "guild_stash_history.csv"
+    migrated = {}
+
+    if old_key.exists():
+        key = old_key.read_text(encoding="utf-8").strip()
+        if not re.fullmatch(r"[A-Za-z0-9_-]{43}", key):
+            raise ExportError("The legacy dashboard key is invalid.")
+        migrated["dashboard_key"] = key
+    if old_publication.exists():
+        publication = load_json(old_publication)
+        if not isinstance(publication, dict):
+            raise ExportError("The legacy publication state is invalid.")
+        migrated["publication"] = publication
+    for name, value in migrated.items():
+        if name in config and config[name] != value:
+            raise ExportError(f"Legacy {name} differs from config.json. Resolve the conflict before exporting.")
+    if old_csv.exists() and csv_path.exists() and old_csv.read_bytes() != csv_path.read_bytes():
+        raise ExportError("The legacy CSV and stash.csv differ. Resolve the conflict before exporting.")
+
+    if migrated.keys() - config.keys():
+        config = {**config, **migrated}
+        with tempfile.TemporaryDirectory(prefix=".stash-migrate-", dir=output) as directory:
+            staged = Path(directory) / config_path.name
+            staged.write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
+            staged.replace(config_path)
+    if old_csv.exists():
+        if csv_path.exists():
+            old_csv.unlink()
+        else:
+            old_csv.rename(csv_path)
+    old_key.unlink(missing_ok=True)
+    old_publication.unlink(missing_ok=True)
+    return config
+
+
+def publish_dashboard(root):
+    try:
+        subprocess.run(["node", str(root / "src-exporter" / "publish.mjs")], check=True)
+    except subprocess.CalledProcessError:
+        raise ExportError("Local export saved. Publishing did not complete.") from None
+
+
+def sync(root, *, publish=False, publish_only=False):
     output = root / "exported"
     raw_directory = output / "raw"
     raw_directory.mkdir(parents=True, exist_ok=True)
@@ -165,32 +250,30 @@ def sync(root, *, publish=False):
         except OSError:
             raise ExportError("Another guild stash sync is already running.") from None
 
-        config, entries = load_archive(config_path, raw_directory, rebuild_empty=True)
+        config, entries = load_archive(config_path, raw_directory, rebuild_empty=not publish_only)
+        config = migrate_export_files(config_path, csv_path, config)
+        if publish_only:
+            publish_dashboard(root)
+            return
         if entries:
             print(f"Checked {len(entries):,} saved raw movements.")
         else:
             print("Raw archive is empty. Rebuilding from the last year.")
-        print(f"Sign in: {ORIGIN}/guild/profile/{config['guild_id']}/stash-history")
-        print("Firefox: F12 > Storage > Cookies. Copy POESESSID.")
-        history = GuildHistory(str(config["guild_id"]), get_session())
         now = datetime.now(timezone.utc).replace(microsecond=0)
         start = config["last_date"] if entries else year_ago(now).isoformat()
         print(f"Fetching movements from {start} through {now.isoformat()}.", flush=True)
-        new_entries = fetch_new(history, now, entries)
+        new_entries = fetch_with_session(str(config["guild_id"]), now, entries)
         save_archive(config_path, raw_directory, csv_path, config, entries, new_entries)
         load_archive(config_path, raw_directory)
         print(f"Saved {len(new_entries):,} new movements. CSV contains {len(entries) + len(new_entries):,} rows.")
         print(csv_path, flush=True)
         if publish:
-            try:
-                subprocess.run(["node", str(root / "src-exporter" / "publish.mjs")], check=True)
-            except subprocess.CalledProcessError:
-                raise ExportError("Local export saved. Publishing did not complete.") from None
+            publish_dashboard(root)
 
 
 def main():
     try:
-        sync(ROOT, publish="--publish" in sys.argv[1:])
+        sync(ROOT, publish="--publish" in sys.argv[1:], publish_only="--publish-only" in sys.argv[1:])
     except SanityError as error:
         print(f"SANITY CHECK FAILED: {error}", file=sys.stderr)
         print("Fix the issue, or delete exported/raw/ and rerun to fetch the last year.", file=sys.stderr)

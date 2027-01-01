@@ -1,5 +1,5 @@
 import { createCipheriv, createHash, randomBytes } from 'node:crypto';
-import { mkdirSync, readFileSync, writeFileSync, renameSync, existsSync } from 'node:fs';
+import { readFileSync, writeFileSync, renameSync, existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL, fileURLToPath } from 'node:url';
@@ -12,7 +12,7 @@ const repo = 'master3243/poe2-guild-stash-tracker';
 const site = 'https://master3243.github.io/poe2-guild-stash-tracker/';
 const tag = 'stash-data';
 const asset = 'stash.csv.gz.enc';
-const statePath = join(output, 'publication.json');
+const configPath = join(output, 'config.json');
 const assetPath = join(output, asset);
 const bundledGh = join(output, '.github-tools', 'gh.exe');
 const gh = existsSync(bundledGh) ? bundledGh : 'gh';
@@ -34,17 +34,36 @@ function save(path, data) {
   renameSync(temp, path);
 }
 
-function loadKey() {
-  mkdirSync(output, { recursive: true });
-  const path = join(output, 'dashboard-key.txt');
-  if (!existsSync(path)) {
-    if (existsSync(statePath)) throw new Error('Restore exported/dashboard-key.txt to keep existing links working.');
-    writeFileSync(path, `${randomBytes(32).toString('base64url')}\n`, { flag: 'wx', mode: 0o600 });
+function loadConfig() {
+  let config;
+  try {
+    config = JSON.parse(readFileSync(configPath, 'utf-8').replace(/^\uFEFF/, ''));
+  } catch {
+    throw new Error('Could not read exported/config.json.');
   }
-  const encoded = readFileSync(path, 'utf-8').trim();
+  if (!config || typeof config !== 'object' || Array.isArray(config)) {
+    throw new Error('Invalid exported/config.json.');
+  }
+  return config;
+}
+
+function saveConfig(config) {
+  save(configPath, JSON.stringify(config, null, 2) + '\n');
+}
+
+function loadKey(config) {
+  if (config.dashboard_key === undefined) {
+    if (config.publication || existsSync(join(output, 'share-link.txt'))) {
+      throw new Error('Restore dashboard_key in exported/config.json to keep existing links working.');
+    }
+    config.dashboard_key = randomBytes(32).toString('base64url');
+    saveConfig(config);
+  }
+  const encoded = config.dashboard_key;
+  if (typeof encoded !== 'string') throw new Error('Invalid dashboard_key in exported/config.json.');
   const key = Buffer.from(encoded, 'base64url');
   if (key.length !== 32 || key.toString('base64url') !== encoded) {
-    throw new Error('Invalid dashboard-key.txt. Restore your original key to keep existing links working.');
+    throw new Error('Invalid dashboard_key in exported/config.json. Restore your original key.');
   }
   save(join(output, 'share-link.txt'), `${site}#key=${encoded}\n`);
   return key;
@@ -85,15 +104,20 @@ async function verifyPages(expected) {
 }
 
 async function main() {
-  const key = loadKey();
+  const config = loadConfig();
+  const key = loadKey(config);
   if (process.argv[2] === '--prepare-link') {
     console.log('Share link saved to exported/share-link.txt.');
     return;
   }
-  const csv = readFileSync(join(output, 'guild_stash_history.csv'));
+  const csv = readFileSync(join(output, 'stash.csv'));
   const sourceSha = sha256(csv);
   const keyId = sha256(key);
-  const state = existsSync(statePath) ? JSON.parse(readFileSync(statePath, 'utf-8')) : {};
+  const state = config.publication ?? {};
+  if (typeof state !== 'object' || Array.isArray(state)) {
+    throw new Error('Invalid publication state in exported/config.json.');
+  }
+  config.publication = state;
   if (state.source_sha256 === sourceSha && state.key_id === keyId && state.published) {
     console.log('CSV unchanged. Upload skipped.');
     return;
@@ -104,7 +128,7 @@ async function main() {
     const encrypted = encryptCsv(csv, key);
     save(assetPath, encrypted);
     Object.assign(state, { source_sha256: sourceSha, key_id: keyId, asset_sha256: sha256(encrypted), published: false });
-    save(statePath, JSON.stringify(state) + '\n');
+    saveConfig(config);
   }
 
   try {
@@ -123,7 +147,7 @@ async function main() {
   github(['workflow', 'run', 'deploy.yml', '--repo', repo, '--ref', 'main', '-f', `asset_sha256=${state.asset_sha256}`]);
   await verifyPages(state.asset_sha256);
   state.published = true;
-  save(statePath, JSON.stringify(state) + '\n');
+  saveConfig(config);
   console.log(`Verified live upload ${state.asset_sha256.slice(0, 12)}. Share link: exported/share-link.txt`);
 }
 

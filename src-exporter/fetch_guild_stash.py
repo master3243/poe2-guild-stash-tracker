@@ -26,6 +26,10 @@ class ExportError(Exception):
     pass
 
 
+class GuildAccessError(ExportError):
+    pass
+
+
 class NoRedirects(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         # The session cookie is for the exact Path of Exile endpoint only.
@@ -83,7 +87,7 @@ class GuildHistory:
                 wait_header = error.headers.get("Retry-After")
                 error.close()
                 if code in (401, 403) or 300 <= code < 400:
-                    raise ExportError(
+                    raise GuildAccessError(
                         "Guild history access was denied. Sign in on pathofexile.com, "
                         "confirm you can see Stash History, and use the current POESESSID."
                     ) from None
@@ -188,8 +192,8 @@ def get_session():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("guild", type=guild_id, help="Guild ID or its Stash History page or request URL")
-    parser.add_argument("-o", "--output", type=Path, default=Path("guild_stash_history.csv"),
-                        help="Destination CSV (default: guild_stash_history.csv)")
+    parser.add_argument("-o", "--output", type=Path, default=Path("stash.csv"),
+                        help="Destination CSV (default: stash.csv)")
     options = parser.parse_args()
 
     try:
