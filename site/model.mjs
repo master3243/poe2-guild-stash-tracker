@@ -115,18 +115,20 @@ export function netByName(events) {
   return net;
 }
 
-// What each member put in and took out. Each visit is netted first, so moving
-// an item around doesn't count as both.
+// What each member put in and took out. Each item is netted over all of a
+// member's visits, so taking something and returning it leaves no trace.
 export function contributions(visits, value, counts = () => true) {
   const members = new Map();
   for (const visit of visits) {
-    const row = members.get(visit.who) ?? { who: visit.who, in: 0, out: 0, added: new Map(), taken: new Map(), visits: 0 };
+    const row = members.get(visit.who) ?? { who: visit.who, in: 0, out: 0, added: new Map(), taken: new Map(), visits: 0, net: new Map() };
     members.set(visit.who, row);
     row.visits++;
-    for (const [name, delta] of visit.net) {
-      if (!counts(name)) continue;
-      const side = delta > 0 ? 'added' : 'taken';
-      row[side].set(name, (row[side].get(name) ?? 0) + delta);
+    for (const [name, delta] of visit.net) if (counts(name)) row.net.set(name, (row.net.get(name) ?? 0) + delta);
+  }
+  for (const row of members.values()) {
+    for (const [name, delta] of row.net) {
+      if (!delta) continue;
+      row[delta > 0 ? 'added' : 'taken'].set(name, delta);
       row[delta > 0 ? 'in' : 'out'] += Math.abs(value(name, delta));
     }
   }

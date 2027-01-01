@@ -71,14 +71,24 @@ test('contributions split what came in from what went out', () => {
   const { events } = replay(read(
     row(0, 'a', 'added', 'T', '5× Divine Orb'),
     row(1, 'a', 'removed', 'T', '5× Divine Orb'), row(2, 'a', 'added', 'T', '5× Divine Orb', 2),
-    row(60, 'a', 'modified', 'T', '3× Divine Orb', 2), row(61, 'b', 'added', 'T', '50× Exalted Orb', 3)));
+    row(60, 'a', 'modified', 'T', '3× Divine Orb', 2), row(61, 'b', 'added', 'T', '50× Exalted Orb', 3),
+    row(120, 'b', 'modified', 'T', '1× Divine Orb', 2)));
   const { value } = createCatalog(market);
   const [a, b] = contributions(sessions(events), value);
-  assert.deepEqual([a.who, a.in, a.out, a.visits], ['a', 5, 2, 2]);
-  assert.deepEqual([b.who, b.in, b.out], ['b', 0.5, 0]);
-  assert.deepEqual([...a.taken], [['Divine Orb', -2]]);
+  assert.deepEqual([a.who, a.in, a.out, a.visits], ['a', 3, 0, 2]);
+  assert.deepEqual([b.who, b.in, b.out], ['b', 0.5, 2]);
+  assert.deepEqual([...b.taken], [['Divine Orb', -2]]);
   const onlyExalted = contributions(sessions(events), value, name => name === 'Exalted Orb');
   assert.deepEqual(onlyExalted.map(row => [row.who, row.in, row.out]), [['b', 0.5, 0], ['a', 0, 0]]);
+});
+
+test('an item taken and returned on a later visit does not count as taken', () => {
+  const { events } = replay(read(
+    row(0, 'a', 'added', 'T', 'Dusk Old Boots'), row(76, 'a', 'removed', 'T', 'Dusk Old Boots'), row(153, 'a', 'added', 'T', 'Dusk Old Boots')));
+  const visits = sessions(events);
+  assert.equal(visits.length, 3);
+  const [a] = contributions(visits, createCatalog(market).value);
+  assert.deepEqual([a.in, a.out, [...a.added], a.taken.size], [0.5, 0, [['Dusk Old Boots', 1]], 0]);
 });
 
 test('a long break starts a new session', () => {

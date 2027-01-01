@@ -1,6 +1,6 @@
 import {
   bestGemLevel, collection, contributions, createCatalog, gemInfo, gemRequirement, netByName, parseCopiedItem, parseLog, replay, sessions, tabLayout, worthSeries,
-} from './model.mjs?v=0.5.2';
+} from './model.mjs?v=0.5.3';
 
 const $ = id => document.getElementById(id);
 const DATA_POLL = 60_000;
@@ -722,7 +722,7 @@ function contributionsView() {
       flow('Put in', row.in, 'var(--up)'), flow('Taken out', row.out, 'var(--down)'),
       list('Items put in', row.added), list('Items taken out', row.taken))),
     !rows.length && h('section', { class: 'panel' }, 'Nothing like that moved in this period.'),
-    h('p', { class: 'quiet' }, 'Each visit is added up before counting, so moving items around doesn’t count. Taking something and returning it on a later visit counts on both sides.'));
+    h('p', { class: 'quiet' }, 'Each item is added up over the whole period. If a member takes something and puts it back, or takes back what they put in, it cancels out.'));
 }
 
 /* ---------- Finder ---------- */
