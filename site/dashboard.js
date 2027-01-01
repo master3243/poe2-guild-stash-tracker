@@ -103,5 +103,10 @@ form.addEventListener('submit', event => {
   void load(keyInput.value.trim());
 });
 refresh.addEventListener('click', () => void load(currentKey));
-const sharedKey = new URLSearchParams(location.hash.slice(1)).get('key');
-if (sharedKey) void load(sharedKey);
+function unlockFromLink() {
+  const sharedKey = new URLSearchParams(location.hash.slice(1)).get('key');
+  if (sharedKey) void load(sharedKey);
+}
+
+window.addEventListener('hashchange', unlockFromLink);
+unlockFromLink();
