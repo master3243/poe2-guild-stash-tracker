@@ -1,6 +1,6 @@
 import {
   bestGemLevel, classWeapons, collection, contributions, createCatalog, gearGroup, gemInfo, gemRequirement, netByName, ownership, parseCopiedItem, parseStash, replay, sessions, suits, tabLayout,
-} from './model.mjs?v=0.5.36';
+} from './model.mjs?v=0.5.37';
 
 const $ = id => document.getElementById(id);
 const DATA_POLL = 60_000;
@@ -379,25 +379,57 @@ function strip(items, max) {
   return box;
 }
 
-function haul(session, { max = 12, expand = false, glow } = {}) {
-  const items = [...session.net].map(([name, delta]) => ({ name, delta, worth: app.catalog.value(name, delta) }))
-    .sort((a, b) => Math.abs(b.worth) - Math.abs(a.worth));
-  const sum = sign => items.reduce((total, item) => total + Math.max(0, item.delta * sign), 0);
+// Cards that were clicked open stay open when the list is drawn again.
+const openVisits = new Set();
+
+// Green, red and gold bubbles for what went in, what went out, and its worth.
+function bubbles(net) {
+  const sum = sign => net.reduce((total, [, delta]) => total + Math.max(0, delta * sign), 0);
   const [added, taken] = [sum(1), sum(-1)];
-  const worth = items.reduce((total, item) => total + item.worth, 0);
-  const actions = items.length
-    ? [added > 0 && moved(added), added > 0 && taken > 0 && ' ', taken > 0 && moved(-taken), added + taken === 1 ? ' item' : ' items']
-    : session.events.some(event => !event.known) ? 'changed stacks' : 'tidied up';
+  const value = net.reduce((total, [name, delta]) => total + app.catalog.value(name, delta), 0);
+  return [added > 0 && moved(added), taken > 0 && moved(-taken),
+    value !== 0 && h('span', { class: 'moved price', title: `${value > 0 ? 'Added' : 'Took out'} this much, at today’s prices` }, money(value, true))];
+}
+
+// One visit to the stash. Clicking it shows which tabs were used.
+function haul(session, { max = 12, glow } = {}) {
+  const value = ([name, delta]) => Math.abs(app.catalog.value(name, delta));
+  const sorted = net => [...net].sort((a, b) => value(b) - value(a));
+  const cells = net => strip(net.map(([name, delta]) => ({ name, delta })), max);
+  const items = sorted(session.net);
   const isNew = fresh(session.end) && session.who !== me;
-  return h('article', { class: `haul${glow ?? isNew ? ' new' : ''}` },
-    h('div', { class: 'line' },
-      h('p', null, person(session.who), ' ', actions, ` in ${[...session.tabs].join(', ')}`, isNew && h('span', { class: 'new-tag', title: 'Since your last visit' }, 'New')),
-      h('p', { class: 'quiet' }, worth !== 0 && h('span', { class: 'moved price', title: `${worth > 0 ? 'Added' : 'Took out'} this much, at today’s prices` }, money(worth, true)), ' ', h('time', { title: new Date(session.end).toLocaleString() }, ago(session.end)))),
-    items.length > 0 && strip(items, max),
-    expand && h('details', null, h('summary', null, `Every movement (${count(session.events.length)})`),
+  const id = `${session.who} ${session.start}`;
+  const details = () => h('div', { class: 'extra' },
+    [...session.tabs].map(tab => {
+      const net = sorted(netByName(session.events.filter(event => event.tab === tab)));
+      return h('div', null, h('p', null, h('b', null, tab), net.length ? bubbles(net) : h('span', { class: 'quiet' }, 'nothing added or taken')),
+        session.tabs.size > 1 && net.length > 0 && cells(net));
+    }),
+    h('details', null, h('summary', null, `Every movement (${count(session.events.length)})`),
       h('div', { class: 'scroll' }, h('table', { class: 'rows' }, h('tbody', null, [...session.events].reverse().map(event => h('tr', null,
         h('td', { class: 'quiet' }, clock(event.time)), h('td', null, event.made ? 'made from shards' : event.action), h('td', null, event.tab),
         h('td', { class: 'r' }, event.known && event.delta !== 0 && moved(event.delta)), h('td', null, h('span', { 'data-item': event.name, 'data-delta': event.delta && String(event.delta) }, event.name)))))))));
+  const arrow = h('button', { type: 'button', class: 'linkish arrow', 'aria-label': 'Details of this visit' }, icon('down'));
+  const extra = h('div', { class: 'extra-slot' });
+  const draw = () => {
+    const open = openVisits.has(id);
+    arrow.setAttribute('aria-expanded', String(open));
+    extra.replaceChildren(open ? details() : '');
+  };
+  const card = h('article', { class: `haul${glow ?? isNew ? ' new' : ''}`, onclick: event => {
+    // Items, links and the opened details keep their own clicks.
+    if (!arrow.contains(event.target) && event.target.closest('button, a, .extra')) return;
+    if (!openVisits.delete(id)) openVisits.add(id);
+    draw();
+  } },
+    h('div', { class: 'line' },
+      h('p', null, person(session.who), isNew && h('span', { class: 'new-tag', title: 'Since your last visit' }, 'New')),
+      h('p', { class: 'bubbles' }, items.length ? bubbles(items) : h('span', { class: 'moved when' }, session.events.some(event => !event.known) ? 'changed stacks' : 'tidied up'),
+        h('time', { class: 'moved when', title: new Date(session.end).toLocaleString() }, ago(session.end))),
+      arrow),
+    items.length > 0 && cells(items), extra);
+  draw();
+  return card;
 }
 
 function select(label, value, options, change) {
@@ -942,7 +974,7 @@ function activity() {
     const matches = matcher(ui.feedFilter);
     const chosen = sessions(app.events.filter(event => (!ui.who || event.who === ui.who) && (!ui.where || event.tab === ui.where) && matches(event.name)))
       .filter(session => !ui.direction || [...session.net.values()].some(delta => (ui.direction === 'in' ? delta > 0 : delta < 0)));
-    list.replaceChildren(...chosen.slice(0, ui.feedLimit).map(session => haul(session, { max: 24, expand: true })),
+    list.replaceChildren(...chosen.slice(0, ui.feedLimit).map(session => haul(session, { max: 24 })),
       chosen.length ? '' : h('p', { class: 'quiet' }, 'No movements match.'),
       chosen.length > ui.feedLimit ? h('button', { type: 'button', onclick: () => { ui.feedLimit += 40; fill(); } }, `Show more (${count(chosen.length - ui.feedLimit)} left)`) : '');
   };

@@ -197,7 +197,12 @@ dialog .body li { display: flex; justify-content: space-between; gap: 1rem; padd
 
 .haul { padding: 0.8rem 0; border-top: 1px solid var(--line); display: grid; gap: 0.55rem; }
 .haul:first-of-type { border-top: 0; padding-top: 0; }
-.haul .line { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.25rem 1rem; }
+.haul { container-type: inline-size; cursor: pointer; } .haul:hover > .line .arrow { color: var(--gold); }
+.haul .line { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 0.35rem 0.75rem; }
+.bubbles { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.3rem 0.4rem; } .bubbles .moved { margin: 0; } .moved.when { color: var(--dim); font-weight: 400; }
+.haul .arrow { justify-self: end; display: grid; place-items: center; width: 1.8rem; height: 1.8rem; color: var(--dim); } .arrow .icon { transition: transform 0.2s; } .arrow[aria-expanded=true] .icon { transform: rotate(180deg); }
+@container (max-width: 32rem) { .haul .line { grid-template-columns: minmax(0, 1fr) auto; } .haul .bubbles { grid-area: 2 / 1 / auto / -1; } }
+.extra-slot:empty { display: none; } .extra { display: grid; gap: 0.7rem; padding-top: 0.65rem; border-top: 1px solid var(--line); cursor: auto; } .extra p { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem 0.4rem; } .extra b { margin-right: 0.3rem; } .extra .moved { margin: 0; } .extra p + .cells { margin-top: 0.4rem; }
 .haul p { overflow-wrap: anywhere; }
 .cells .more { color: var(--dim); padding-inline: 0.7rem; }
 .totals { display: flex; flex-wrap: wrap; gap: 0.75rem 3rem; margin: 0; }
@@ -243,7 +248,7 @@ dialog .body li { display: flex; justify-content: space-between; gap: 1rem; padd
 .period-panel > div { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.6rem; } .period-panel .presets button { flex: 1; } .period-panel > div:not(.presets) > button { width: 4.6rem; padding-inline: 0; } .period-panel label { gap: 0.4rem; display: inline-flex; align-items: center; color: var(--dim); }
 .period-panel [aria-pressed=true] { background: linear-gradient(#6b4d22, #3a2912); border-color: var(--gold); color: #fff2d6; }
 .period-panel .dates { display: flex; gap: 0.6rem; } .period-panel .dates input { padding-inline: 0.5rem; max-width: 8.6rem; }
-.period input[type=number] { width: 4.2rem; text-align: center; } .hero .grown { display: contents; } .more { margin-top: 0.8rem; }
+.period input[type=number] { width: 4.2rem; text-align: center; } .hero .grown { display: contents; } .haul ~ .more { margin-top: 0.8rem; }
 .segments { display: inline-flex; }
 .segments button { border-radius: 0; margin-left: -1px; } .segments button:first-child { border-radius: 3px 0 0 3px; margin: 0; } .segments button:last-child { border-radius: 0 3px 3px 0; }
 .segments [aria-pressed=true] { background: linear-gradient(#6b4d22, #3a2912); border-color: var(--gold); color: #fff2d6; position: relative; }
