@@ -1,6 +1,6 @@
 import {
   bestGemLevel, classWeapons, collection, contributions, createCatalog, gearGroup, gemInfo, gemRequirement, netByName, ownership, parseCopiedItem, parseStash, replay, sessions, suits, tabLayout,
-} from './model.mjs?v=0.5.40';
+} from './model.mjs?v=0.5.41';
 
 const $ = id => document.getElementById(id);
 const DATA_POLL = 60_000;
@@ -135,15 +135,20 @@ function money(divine, signed) {
 // For places that can only hold text.
 const moneyText = divine => amount(divine).join(' ');
 
-// With something to open, the note can be clicked, and stays longer. It waits while pointed at.
-function toast(text, open) {
+// A short note in the corner. One with something to open has a heading and a
+// worth, opens wherever it is clicked, and stays longer. It waits while pointed at.
+function toast(text, { open, head, price = 0 } = {}) {
   let timer;
   const leave = () => { timer = setTimeout(() => note.remove(), open ? 25_000 : 7000); };
-  const note = h('div', { class: 'note', onpointerenter: () => clearTimeout(timer), onpointerleave: () => { clearTimeout(timer); leave(); } },
-    open ? [
-      h('button', { type: 'button', class: 'linkish', onclick: () => { clearTimeout(timer); note.remove(); open(); } }, h('span', null, text), h('small', null, 'Click to see it')),
-      h('button', { type: 'button', class: 'linkish close', 'aria-label': 'Dismiss', onclick: () => { clearTimeout(timer); note.remove(); } }, '×'),
-    ] : text);
+  const close = () => { clearTimeout(timer); note.remove(); };
+  const note = h('div', { class: `note${open ? ' opens' : ''}`, onpointerenter: () => clearTimeout(timer), onpointerleave: () => { clearTimeout(timer); leave(); },
+    onclick: open && (() => { if (note.isConnected) { close(); open(); } }) },
+  open ? [
+    h('div', { class: 'top-line' }, head, price > 0 && h('span', { class: 'moved price', title: 'Worth at today’s prices' }, money(price, true)),
+      h('button', { type: 'button', class: 'linkish close', 'aria-label': 'Dismiss', onclick: close }, '×')),
+    h('p', null, text),
+    h('button', { type: 'button', class: 'see' }, icon('eye'), 'See it'),
+  ] : text);
   $('toasts').append(note);
   leave();
 }
@@ -1538,14 +1543,17 @@ function openUpdate(events) {
 }
 
 function announce(events) {
+  const gift = ([name, delta]) => { const item = app.catalog.item(name); return h('span', null, moved(delta), ' ', h('span', { class: `name-${item.rarity}` }, item.title)); };
   for (const who of new Set(events.map(event => event.who))) {
     const own = events.filter(event => event.who === who);
     const net = netByName(own);
     const added = [...net].filter(([, delta]) => delta > 0).sort((a, b) => app.catalog.value(...b) - app.catalog.value(...a));
-    if (added.length) toast([shortName(who), ...added.slice(0, 3).map(([name, delta]) => [' ', moved(delta), ` ${name}`]), added.length > 3 && ` and ${added.length - 3} more`], () => openUpdate(own));
+    if (added.length) toast([added.slice(0, 3).map(gift), added.length > 3 && h('span', { class: 'quiet' }, `and ${added.length - 3} more`)],
+      { open: () => openUpdate(own), head: person(who), price: added.reduce((sum, [name, delta]) => sum + app.catalog.value(name, delta), 0) });
   }
   const arrived = events.filter(event => event.delta > 0 && watched.has(watchId(app.catalog.item(event.name))));
-  for (const event of arrived) toast(`On your watch list: ${event.name} is in ${event.tab}`, () => openDetail(event.name));
+  for (const event of arrived) toast([gift([event.name, event.delta]), h('span', { class: 'quiet' }, `in ${event.tab}`)],
+    { open: () => openDetail(event.name), head: h('b', null, 'On your watch list'), price: app.catalog.value(event.name, event.delta) });
 }
 
 $('unlock').addEventListener('submit', event => {
