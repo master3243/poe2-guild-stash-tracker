@@ -1,6 +1,6 @@
 import {
   bestGemLevel, collection, contributions, createCatalog, gemInfo, gemRequirement, netByName, parseCopiedItem, parseLog, replay, sessions, tabLayout, worthSeries,
-} from './model.mjs?v=0.5.12';
+} from './model.mjs?v=0.5.13';
 
 const $ = id => document.getElementById(id);
 const DATA_POLL = 60_000;
@@ -89,6 +89,9 @@ const store = {
 
 const count = value => value.toLocaleString();
 const plural = (value, one, many = `${one}s`) => `${count(value)} ${value === 1 ? one : many}`;
+const signed = delta => `${delta > 0 ? '+' : '−'}${count(Math.abs(delta))}`;
+// How many items went in or out, as a green or red tag.
+const moved = delta => h('span', { class: `moved ${delta > 0 ? 'up' : 'down'}`, title: `${count(Math.abs(delta))} ${delta > 0 ? 'put in' : 'taken out'}` }, signed(delta));
 const trim = value => value.toLocaleString(undefined, { maximumFractionDigits: value < 10 ? 1 : 0 });
 const shortName = account => account.replace(/#\d+$/, '');
 const day = time => new Date(time).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
@@ -195,14 +198,14 @@ function picture(item) {
   return image;
 }
 
-function cell(name, { qty = 1, signed = false, dim = false, isNew = false, position } = {}) {
+function cell(name, { qty = 1, change = false, dim = false, isNew = false, position } = {}) {
   const item = app.catalog.item(name);
   const gem = gemInfo(name);
-  const amount = signed ? `${qty > 0 ? '+' : '−'}${count(Math.abs(qty))}` : qty > 1 ? count(qty) : '';
+  const amount = change ? signed(qty) : qty > 1 ? count(qty) : '';
   const button = h('button', {
-    type: 'button', class: `cell ${item.rarity}${dim ? ' dim' : ''}${isNew ? ' fresh' : ''}`, 'data-item': name, 'data-delta': signed && String(qty),
+    type: 'button', class: `cell ${item.rarity}${dim ? ' dim' : ''}${isNew ? ' fresh' : ''}`, 'data-item': name, 'data-delta': change && String(qty),
     'aria-label': `${name}${amount ? `, ${amount}` : ''}`, onclick: () => openDetail(name),
-  }, picture(item), amount && h('span', { class: 'qty' }, amount), gem && h('span', { class: 'gemlv' }, gem.level));
+  }, picture(item), amount && h('span', { class: `qty${change ? (qty > 0 ? ' up' : ' down') : ''}` }, amount), gem && h('span', { class: 'gemlv' }, gem.level));
   if (position) Object.assign(button.style, position);
   return button;
 }
@@ -221,7 +224,7 @@ function card(name, delta = 0) {
     item.flavour && h('section', { class: 'flavour' }, item.flavour),
     h('section', null,
       item.price !== null && h('div', { class: 'worth' }, h('span', { class: 'num' }, money(item.price)), ' each', !delta && total > 1 && [', ', money(item.price * total), ` for all ${count(total)}`]),
-      delta !== 0 && h('div', { class: delta > 0 ? 'up' : 'down' }, `${count(Math.abs(delta))} ${delta > 0 ? 'put in' : 'taken out'}`, item.price !== null && [', worth ', money(item.price * Math.abs(delta))]),
+      delta !== 0 && h('div', null, moved(delta), delta > 0 ? ' put in' : ' taken out', item.price !== null && [', worth ', money(item.price * Math.abs(delta))]),
       item.price === null && h('div', { class: 'quiet' }, delta ? 'No known price, so it counts as 0' : 'No known price'),
       item.price !== null && item.thin && h('div', { class: 'quiet' }, 'Rarely traded, so this price is rough'),
       h('div', { class: total && !delta ? 'up' : 'quiet' }, total ? `${count(total)} in the stash${delta ? ' now' : ''}: ${[...new Set(stock.map(slot => slot.tab))].join(', ')}` : 'Not in the stash')));
@@ -259,7 +262,7 @@ function openDetail(name) {
         h('button', { type: 'button', class: 'linkish', onclick: () => { dialog.close(); $('breakdown').close(); ui.stashFilter = item.title; go({ view: 'stash', tab: slot.tab }); } }, `${slot.tab}${slot.qty > 1 ? ` ×${count(slot.qty)}` : ''}`),
         h('span', { class: 'quiet' }, `from ${shortName(slot.by)}, ${moment(slot.since)}`))))),
       past.length > 0 && h('details', null, h('summary', null, `History (${plural(past.length, 'movement')})`), h('ul', null, past.slice(0, 40).map(event => h('li', null,
-        h('span', null, `${shortName(event.who)} ${describeChange(event)}`), h('span', { class: 'quiet' }, moment(event.time))))))));
+        h('span', null, shortName(event.who), ' ', describeChange(event)), h('span', { class: 'quiet' }, moment(event.time))))))));
   dialog.showModal();
   dialog.scrollTop = 0;
 }
@@ -268,7 +271,7 @@ for (const dialog of document.querySelectorAll('dialog')) dialog.addEventListene
 
 function describeChange(event) {
   if (!event.known && event.action === 'modified') return `changed ${event.tab} to ${count(event.qty)}`;
-  return event.delta > 0 ? `added ${count(event.delta)} to ${event.tab}` : `took ${count(-event.delta)} from ${event.tab}`;
+  return [moved(event.delta), ` in ${event.tab}`];
 }
 
 function toggleWatch(id) {
@@ -313,7 +316,7 @@ const person = who => h('span', { class: 'who', title: who }, crest(who), shortN
 // A row of items that opens in place to show the rest.
 function strip(items, max) {
   const box = h('div', { class: 'cells' });
-  const draw = open => box.replaceChildren(...(open ? items : items.slice(0, max)).map(item => cell(item.name, { qty: item.delta, signed: true })),
+  const draw = open => box.replaceChildren(...(open ? items : items.slice(0, max)).map(item => cell(item.name, { qty: item.delta, change: true })),
     items.length > max ? h('button', { type: 'button', class: 'more', 'aria-expanded': String(open), onclick: () => { draw(!open); box.querySelector('.more').focus({ preventScroll: true }); } },
       open ? 'Show fewer' : `and ${count(items.length - max)} more`) : '');
   draw(false);
@@ -323,20 +326,21 @@ function strip(items, max) {
 function haul(session, { max = 12, expand = false } = {}) {
   const items = [...session.net].map(([name, delta]) => ({ name, delta, worth: app.catalog.value(name, delta) }))
     .sort((a, b) => Math.abs(b.worth) - Math.abs(a.worth));
-  const added = items.filter(item => item.delta > 0);
-  const taken = items.filter(item => item.delta < 0);
-  const sum = list => plural(list.reduce((total, item) => total + Math.abs(item.delta), 0), 'item');
+  const sum = sign => items.reduce((total, item) => total + Math.max(0, item.delta * sign), 0);
+  const [added, taken] = [sum(1), sum(-1)];
   const worth = items.reduce((total, item) => total + item.worth, 0);
-  const actions = [added.length && `added ${sum(added)}`, taken.length && `took ${sum(taken)}`].filter(Boolean).join(' and ') || (session.events.some(event => !event.known) ? 'changed stacks' : 'tidied up');
+  const actions = items.length
+    ? [added > 0 && moved(added), added > 0 && taken > 0 && ' ', taken > 0 && moved(-taken), added + taken === 1 ? ' item' : ' items']
+    : session.events.some(event => !event.known) ? 'changed stacks' : 'tidied up';
   return h('article', { class: `haul${fresh(session.end) && session.who !== me ? ' new' : ''}` },
     h('div', { class: 'line' },
-      h('p', null, person(session.who), ` ${actions} in ${[...session.tabs].join(', ')}`),
+      h('p', null, person(session.who), ' ', actions, ` in ${[...session.tabs].join(', ')}`),
       h('p', { class: 'quiet' }, worth !== 0 && h('span', { class: `num ${worth > 0 ? 'up' : 'down'}` }, money(worth, true)), ' ', h('time', { title: new Date(session.end).toLocaleString() }, ago(session.end)))),
     items.length > 0 && strip(items, max),
     expand && h('details', null, h('summary', null, `Every movement (${count(session.events.length)})`),
       h('div', { class: 'scroll' }, h('table', { class: 'rows' }, h('tbody', null, [...session.events].reverse().map(event => h('tr', null,
         h('td', { class: 'quiet' }, clock(event.time)), h('td', null, event.action), h('td', null, event.tab),
-        h('td', { class: 'r' }, event.known ? `${event.delta > 0 ? '+' : '−'}${count(Math.abs(event.delta))}` : ''), h('td', null, event.name))))))));
+        h('td', { class: 'r' }, event.known && event.delta !== 0 && moved(event.delta)), h('td', null, event.name))))))));
 }
 
 function select(label, value, options, change) {
@@ -797,7 +801,7 @@ const pieceCount = items => [...items.values()].reduce((sum, delta) => sum + Mat
 const pieces = row => {
   const [added, taken] = [pieceCount(row.added), pieceCount(row.taken)];
   return h('div', { class: 'flow pieces' }, h('span', null, 'Items'), h('span', { class: 'num' },
-    added > 0 && h('span', { class: 'up' }, `+${count(added)}`), added > 0 && taken > 0 && ' ', taken > 0 && h('span', { class: 'down' }, `−${count(taken)}`)));
+    added > 0 && moved(added), added > 0 && taken > 0 && ' ', taken > 0 && moved(-taken)));
 };
 
 function periodText() {
@@ -862,7 +866,7 @@ function honours() {
           flow('Put in', row.in / most, row.in, 'var(--up)'), flow('Taken', row.out / most, row.out, 'var(--down)'),
         ],
         best.length > 0 && h('div', { class: 'gifts' }, h('p', { class: 'quiet' }, best.length > 1 ? 'Best gifts' : 'Best gift'),
-          h('div', { class: 'cells' }, best.map(name => cell(name, { qty: row.added.get(name), signed: true })))),
+          h('div', { class: 'cells' }, best.map(name => cell(name, { qty: row.added.get(name), change: true })))),
         breakdownButton(row, ui.money),
         h('small', null, `Last here ${ago(member.last)}`));
     })) : h('p', { class: 'quiet' }, ui.money ? 'Nothing like that moved in this period.' : 'Nobody moved anything in this period.'),
@@ -1183,8 +1187,8 @@ async function refresh() {
 function announce(events) {
   for (const who of new Set(events.map(event => event.who))) {
     const net = netByName(events.filter(event => event.who === who));
-    const names = [...net].filter(([, delta]) => delta > 0).sort((a, b) => app.catalog.value(...b) - app.catalog.value(...a)).map(([name]) => name);
-    if (names.length) toast(`${shortName(who)} added ${names.slice(0, 3).join(', ')}${names.length > 3 ? ` and ${names.length - 3} more` : ''}`);
+    const added = [...net].filter(([, delta]) => delta > 0).sort((a, b) => app.catalog.value(...b) - app.catalog.value(...a));
+    if (added.length) toast([shortName(who), ...added.slice(0, 3).map(([name, delta]) => [' ', moved(delta), ` ${name}`]), added.length > 3 && ` and ${added.length - 3} more`]);
   }
   const arrived = events.filter(event => event.delta > 0 && watched.has(watchId(app.catalog.item(event.name))));
   for (const event of arrived) toast(`On your watch list: ${event.name} is in ${event.tab}`);
