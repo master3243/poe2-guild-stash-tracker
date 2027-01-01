@@ -157,7 +157,8 @@ dialog .body li { display: flex; justify-content: space-between; gap: 1rem; padd
 /* Opening the day list makes this panel tall, which would push the centered total out of sight. */
 .hero:has(details[open]) { align-items: start; }
 .hero .figure { display: flex; align-items: center; gap: 0.75rem; font-family: var(--caps); font-size: clamp(2.8rem, 6vw, 4.2rem); line-height: 1; white-space: nowrap; }
-.hero .figure .orb { width: 1.05em; height: 1.05em; margin: 0; }
+.hero .figure .orb { width: 1.05em; height: 1.05em; margin: 0; } .hero .figure { flex-wrap: wrap; gap: 0.1rem 0.6rem; }
+.hero .also { align-self: end; font: 1.15rem/1.3 'Alegreya Sans', 'Segoe UI', sans-serif; color: var(--dim); } .hero .figure .also .orb { width: 1.3em; height: 1.3em; margin-left: 0.15em; }
 .hero dl { display: grid; grid-template-columns: auto 1fr; gap: 0.1rem 0.9rem; margin: 0.9rem 0 0; }
 .hero dt { color: var(--dim); } .hero dd { margin: 0; }
 .chart { position: relative; }

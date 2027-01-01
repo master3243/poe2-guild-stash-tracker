@@ -2,7 +2,6 @@
 
 const MINUTE = 60_000;
 const SESSION_GAP = 20 * MINUTE;
-const REHOUSE_GAP = 15 * MINUTE;
 
 export function csvRows(text) {
   const rows = [];
@@ -63,9 +62,14 @@ export function parseStash(text) {
 // The log gives the stack size after each change, so replaying it gives the
 // current contents and the size of every change. Unique tabs reuse one slot
 // number for many items, so a slot is only unique together with an item name.
+//
+// `kept` is the part of a change its member never undid. Taking an item and
+// putting it back, or the reverse, leaves nothing, however long it took.
 export function replay(log) {
   const slots = new Map();
-  const carried = new Map();
+  const away = new Map();
+  const open = new Map();
+  const at = (map, key) => map.get(key) ?? map.set(key, []).get(key);
   const events = log.map(entry => {
     const key = JSON.stringify([entry.league, entry.tab, entry.x, entry.y, entry.name]);
     const hand = JSON.stringify([entry.who, entry.name]);
@@ -75,21 +79,26 @@ export function replay(log) {
       event.delta = -(before?.qty ?? entry.qty);
       event.known = Boolean(before);
       slots.delete(key);
-      if (before) carried.set(hand, { by: before.by, since: before.since, time: entry.time });
+      at(away, hand).push(before?.since ?? 0);
     } else {
       // A change to a stack that was there before the log began has no known size.
       event.known = Boolean(before) || entry.action === 'added';
       event.delta = event.known ? entry.qty - (before?.qty ?? 0) : 0;
-      // Moving an item to another slot logs a removal and an addition.
-      // Keep crediting the member who first brought it.
-      const moved = carried.get(hand);
-      const origin = before ?? (moved && entry.time - moved.time <= REHOUSE_GAP ? moved : null);
-      carried.delete(hand);
-      slots.set(key, {
-        key, league: entry.league, tab: entry.tab, name: entry.name, qty: entry.qty, x: entry.x, y: entry.y,
-        by: origin?.by ?? entry.who, since: origin?.since ?? entry.time, touched: entry.time,
-      });
+      // An item that only changed slots or was borrowed keeps its first date.
+      // Zero means it was there before the log.
+      const since = before?.since ?? (event.known ? at(away, hand).shift() ?? entry.time : 0);
+      slots.set(key, { key, league: entry.league, tab: entry.tab, name: entry.name, qty: entry.qty, x: entry.x, y: entry.y, since, touched: entry.time });
     }
+    event.kept = event.delta;
+    const moves = at(open, hand);
+    while (event.kept && moves.length && moves.at(-1).kept * event.kept < 0) {
+      const last = moves.at(-1);
+      const undone = Math.min(Math.abs(last.kept), Math.abs(event.kept)) * Math.sign(event.kept);
+      last.kept += undone;
+      event.kept -= undone;
+      if (!last.kept) moves.pop();
+    }
+    if (event.kept) moves.push(event);
     return event;
   });
   return { events, slots: [...slots.values()] };
@@ -124,15 +133,15 @@ export function netByName(events) {
   return net;
 }
 
-// What each member put in and took out. Each item is netted over all of a
-// member's visits, so taking something and returning it leaves no trace.
+// What each member put in and took out. Only changes they never undid count,
+// even when the other half of a loan was on a visit that isn't among these.
 export function contributions(visits, value, counts = () => true) {
   const members = new Map();
   for (const visit of visits) {
     const row = members.get(visit.who) ?? { who: visit.who, in: 0, out: 0, added: new Map(), taken: new Map(), visits: 0, net: new Map() };
     members.set(visit.who, row);
     row.visits++;
-    for (const [name, delta] of visit.net) if (counts(name)) row.net.set(name, (row.net.get(name) ?? 0) + delta);
+    for (const { name, kept } of visit.events) if (kept && counts(name)) row.net.set(name, (row.net.get(name) ?? 0) + kept);
   }
   for (const row of members.values()) {
     for (const [name, delta] of row.net) {

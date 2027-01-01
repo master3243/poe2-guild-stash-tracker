@@ -82,7 +82,7 @@ test('unique tabs share slot numbers', () => {
 
 test('moving an item keeps the first owner and nets to nothing', () => {
   const { events, slots } = replay(read(row(0, 'a', 'added', 'T', 'Divine Orb'), row(5, 'b', 'removed', 'T', 'Divine Orb'), row(6, 'b', 'added', 'T', 'Divine Orb', 4)));
-  assert.equal(slots[0].by, 'a');
+  assert.equal(slots[0].since, events[0].time);
   assert.deepEqual([...netByName(events.filter(event => event.who === 'b'))], []);
   const [latest] = sessions(events);
   assert.equal(latest.who, 'b');
@@ -111,6 +111,35 @@ test('an item taken and returned on a later visit does not count as taken', () =
   assert.equal(visits.length, 3);
   const [a] = contributions(visits, createCatalog(market).value);
   assert.deepEqual([a.in, a.out, [...a.added], a.taken.size], [0.5, 0, [['Dusk Old Boots', 1]], 0]);
+});
+
+test('returning something never earns credit, whatever the period', () => {
+  const day = 24 * 60;
+  const { value } = createCatalog(market);
+  const run = (...rows) => {
+    const { events, slots } = replay(read(...rows));
+    const credit = from => contributions(sessions(events.filter(event => event.time >= Date.UTC(2026, 0, 1 + from))), value)
+      .flatMap(item => [...item.added, ...item.taken].map(([, delta]) => [item.who, delta])).sort();
+    const holders = [...ownership(events, slots, value).pools.values()].flatMap(pool => [...pool].filter(([, qty]) => qty)).sort();
+    return { credit, holders, slots };
+  };
+  const dusk = 'Dusk Old Boots';
+  // x puts it in, y borrows it for ten days.
+  const loan = run(row(0, 'x', 'added', 'T', dusk), row(day, 'y', 'removed', 'T', dusk), row(11 * day, 'y', 'added', 'T', dusk, 4));
+  assert.deepEqual([loan.credit(0), loan.credit(5), loan.holders], [[['x', 1]], [], [['x', 1]]]);
+  assert.equal(loan.slots[0].since, Date.UTC(2026, 0, 1));
+  // Someone who puts in and takes out again gets nothing in any period.
+  const back = run(row(0, 'y', 'added', 'T', '5× Divine Orb'), row(8 * day, 'y', 'removed', 'T', '5× Divine Orb'));
+  assert.deepEqual([back.credit(0), back.credit(5), back.holders], [[], [], []]);
+  // x and y each put one in and z takes one: both keep their credit and share what is left.
+  const both = run(row(0, 'x', 'added', 'T', dusk), row(1, 'y', 'added', 'T', dusk, 3), row(day, 'z', 'removed', 'T', dusk));
+  assert.deepEqual([both.credit(0), both.holders], [[['x', 1], ['y', 1], ['z', -1]], [['x', 0.5], ['y', 0.5]]]);
+  // Only the part that was not returned counts.
+  const some = run(row(0, 'x', 'added', 'T', '10× Divine Orb'), row(day, 'z', 'modified', 'T', '4× Divine Orb'), row(9 * day, 'z', 'modified', 'T', '8× Divine Orb'));
+  assert.deepEqual([some.credit(0), some.credit(5), some.holders], [[['x', 10], ['z', -2]], [], [['x', 8]]]);
+  // Borrowing something from before the log and returning it is no gift either.
+  const old = run(row(0, 'y', 'removed', 'T', dusk), row(3 * day, 'y', 'added', 'T', dusk));
+  assert.deepEqual([old.credit(0), old.holders, old.slots[0].since], [[], [['', 1]], 0]);
 });
 
 test('a long break starts a new session', () => {

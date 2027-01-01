@@ -1,6 +1,6 @@
 import {
   bestGemLevel, collection, contributions, createCatalog, gemInfo, gemRequirement, netByName, ownership, parseCopiedItem, parseStash, replay, sessions, tabLayout,
-} from './model.mjs?v=0.5.19';
+} from './model.mjs?v=0.5.20';
 
 const $ = id => document.getElementById(id);
 const DATA_POLL = 60_000;
@@ -178,7 +178,6 @@ function recompute() {
     return {
       who, color: memberColors[index] ?? '#8d8574', last: own.at(-1).time,
       worth: [...net].reduce((sum, [name, delta]) => sum + catalog.value(name, delta), 0),
-      uniques: slots.filter(slot => slot.by === who && catalog.item(slot.name).rarity === 'unique').length,
     };
   }).sort((a, b) => b.worth - a.worth);
   app.tabs = [...new Set(events.map(event => event.tab))].map(name => {
@@ -219,21 +218,21 @@ function cell(name, { qty = 1, change = false, dim = false, isNew = false, posit
 
 // Who an item came from, biggest share first. For one that has left the stash,
 // that is whoever still has the credit for it.
-function givers(item, stock) {
+function givers(item) {
   const from = new Map();
   const add = (who, qty) => qty > 1e-6 && from.set(who, (from.get(who) ?? 0) + qty);
-  if (!stock.length) {
-    for (const row of app.credit) for (const [name, qty] of row.added) if (watchId(app.catalog.item(name)) === watchId(item)) add(row.who, qty);
-  } else if (['currency', 'gem'].includes(item.rarity)) {
-    for (const [who, qty] of app.pools.get(item.name) ?? []) add(who, qty);
-  } else {
-    for (const slot of stock) add(slot.by, slot.qty);
-  }
+  const same = name => watchId(app.catalog.item(name)) === watchId(item);
+  for (const [name, pool] of app.pools) if (same(name)) for (const [who, qty] of pool) add(who, qty);
+  if (!from.size) for (const row of app.credit) for (const [name, qty] of row.added) if (same(name)) add(row.who, qty);
   const total = [...from.values()].reduce((sum, qty) => sum + qty, 0);
   return [...from].map(([who, qty]) => ({ who, part: qty / total })).sort((a, b) => b.part - a.part);
 }
+function giverText(name) {
+  const names = givers(app.catalog.item(name)).map(({ who }) => (who ? shortName(who) : 'before the log'));
+  return names.length > 2 ? `${names[0]} and ${names.length - 1} others` : names.join(' and ');
+}
 function giverList(item, stock) {
-  const list = givers(item, stock);
+  const list = givers(item);
   if (!list.length) return null;
   const color = who => app.members.find(member => member.who === who)?.color ?? '#6b6252';
   return h('section', { class: 'givers' }, h('p', { class: 'quiet' }, stock.length ? 'Put in by' : 'Was put in by'),
@@ -293,7 +292,7 @@ function openDetail(name) {
         h('a', { class: 'button', title: 'Open this item on PoE2DB', href: `https://poe2db.tw/us/${encodeURIComponent(item.title.replace(/ \(.*\)$/, '').replaceAll(' ', '_'))}`, target: '_blank', rel: 'noopener noreferrer' }, 'PoE2DB', icon('out'))),
       held.length > 0 && h('div', null, h('h3', null, 'Where it is'), h('ul', null, held.slice(0, 12).map(slot => h('li', null,
         h('button', { type: 'button', class: 'linkish', onclick: () => { dialog.close(); $('breakdown').close(); ui.stashFilter = item.title; go({ view: 'stash', tab: slot.tab }); } }, `${slot.tab}${slot.qty > 1 ? ` ×${count(slot.qty)}` : ''}`),
-        h('span', { class: 'quiet' }, `from ${shortName(slot.by)}, ${moment(slot.since)}`))))),
+        h('span', { class: 'quiet' }, slot.since ? `since ${moment(slot.since)}` : 'since before the log'))))),
       past.length > 0 && h('details', null, h('summary', null, `History (${plural(past.length, 'movement')})`), h('ul', null, past.slice(0, 40).map(event => h('li', null,
         h('span', null, shortName(event.who), ' ', describeChange(event)), h('span', { class: 'quiet' }, moment(event.time))))))));
   dialog.showModal();
@@ -416,10 +415,10 @@ function overview() {
       h('div', null,
         h('h2', null, priced ? 'The stash is worth' : 'The stash holds'),
         priced
-          ? h('p', { class: 'figure' }, (app.worth >= 1 ? app.worth : app.worth * catalog.exalted).toLocaleString(undefined, { maximumFractionDigits: 1 }), orb(app.worth >= 1 ? 'div' : 'ex'))
+          ? h('p', { class: 'figure' }, (app.worth >= 1 ? app.worth : app.worth * catalog.exalted).toLocaleString(undefined, { maximumFractionDigits: 1 }), orb(app.worth >= 1 ? 'div' : 'ex'),
+            app.worth >= 1 && h('span', { class: 'also' }, '= ', count(Math.round(app.worth * catalog.exalted)), orb('ex')))
           : h('p', { class: 'figure' }, count(slots.length), ' items'),
         h('dl', null,
-          priced && app.worth >= 1 && [h('dt', null, 'In exalted'), h('dd', null, h('span', { class: 'money' }, count(Math.round(app.worth * catalog.exalted)), orb('ex')))],
           h('dt', null, 'Holding'), h('dd', null, `${plural(slots.length, 'stack')} in ${plural(app.tabs.length, 'tab')}`),
           Math.abs(grown) * (catalog.exalted ?? 0) >= 0.1 && [h('dt', null, 'Since last visit'), h('dd', { class: grown > 0 ? 'up' : 'down' }, money(grown, true))],
           priced && [h('dt', null, 'Exchange rate'), h('dd', { class: 'rate' }, h('span', { class: 'money' }, '1', orb('div')), ' = ', h('span', { class: 'money' }, count(Math.round(catalog.exalted)), orb('ex')))])),
@@ -736,7 +735,7 @@ function uniques() {
     h('div', { class: 'tiles' }, list.slice(0, ui.limit).map(entry => h('div', { class: `tile tall${entry.held.length ? '' : ' missing'}` },
       cell(entry.held[0]?.name ?? entry.full, { qty: entry.held.length, isNew: entry.held.some(slot => fresh(slot.since)) }),
       h('span', { class: entry.held.length ? 'name-unique' : '', 'data-item': entry.held[0]?.name ?? entry.full }, entry.name),
-      h('small', null, entry.held.length ? `from ${shortName(entry.held[0].by)}` : money(entry.price))))),
+      h('small', null, entry.held.length ? `from ${giverText(entry.held[0].name)}` : money(entry.price))))),
     !list.length && h('p', null, 'Nothing here.'),
     list.length > ui.limit && h('p', null, h('button', { type: 'button', onclick: () => { ui.limit += 120; render(); } }, `Show more (${count(list.length - ui.limit)} left)`)));
 }
@@ -988,7 +987,7 @@ function contributionsView() {
       h('div', { class: 'filters' }, periodPicker(fill), typePicker(fill)),
       totals),
     results,
-    h('p', { class: 'quiet' }, 'Each item is added up over the whole period. If a member takes something and puts it back, or takes back what they put in, it cancels out. If someone else takes it, the giver keeps the credit and the taker gets the minus.'));
+    h('p', { class: 'quiet' }, 'Taking something out and putting it back never counts, no matter how long it took, and neither does taking back what you put in. If someone else takes your item, you keep the credit and they get the minus.'));
 }
 
 /* ---------- Finder ---------- */
@@ -1057,7 +1056,7 @@ function judge(copied) {
     if (copied.unidentified) return 'Identify it first, then copy it again.';
     if (!entry) return `${copied.title} isn’t on the list of traded uniques.`;
     return entry.held.length
-      ? [`The guild already has ${entry.name}, from ${shortName(entry.held[0].by)}. It sells for about `, money(entry.price), '.']
+      ? [`The guild already has ${entry.name}, from ${giverText(entry.held[0].name)}. It sells for about `, money(entry.price), '.']
       : [`The guild doesn’t have ${entry.name} yet. Put it in the stash. It sells for about `, money(entry.price), '.'];
   }
   const qty = app.slots.filter(slot => slot.name === copied.name).reduce((sum, slot) => sum + slot.qty, 0);
