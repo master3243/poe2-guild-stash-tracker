@@ -1,6 +1,6 @@
 import {
   bestGemLevel, classWeapons, collection, contributions, createCatalog, gearGroup, gemInfo, gemRequirement, netByName, ownership, parseCopiedItem, parseStash, replay, sessions, suits, tabLayout,
-} from './model.mjs?v=0.5.43';
+} from './model.mjs?v=0.5.44';
 
 const $ = id => document.getElementById(id);
 const DATA_POLL = 60_000;
@@ -167,7 +167,13 @@ async function copy(text, message) {
 const app = { key: null, digest: null, market: null, catalog: createCatalog(null), log: [], events: [], slots: [], since: null, guildMotto: '' };
 const ui = {
   tab: null, stashFilter: '', show: 'missing', kind: '', role: store.get('class') ?? '', sort: 'price', limit: 60, stashKind: '', stashSort: 'dear', level: Number(store.get('level')) || 30,
-  who: '', where: '', direction: '', feedFilter: '', feedLimit: 20, period: 'last', days: 1, hours: 0, from: '', to: '', recentLimit: 5, recentNewer: false, money: '',
+  who: '', where: '', direction: '', feedFilter: '', feedLimit: 20, recentLimit: 5, recentNewer: false, money: '',
+};
+// One period for the chart and the activity on the overview, another for
+// contributions wherever they are shown.
+const spans = {
+  overview: { period: 'week', days: 1, hours: 0, from: '', to: '' },
+  contributions: { period: 'all', days: 1, hours: 0, from: '', to: '' },
 };
 const watched = new Set(store.json('watch', []));
 let me = store.get('me') ?? '';
@@ -479,14 +485,14 @@ document.addEventListener('pointerdown', event => {
 // The latest visits, with the ones in the chosen period lit up. A period that
 // ended a while ago starts the list at its own last visit.
 function recentActivity(redraw) {
-  const [from, to] = periodRange();
+  const [from, to] = periodRange(spans.overview);
   const inside = session => session.end >= from && session.start < to;
   const found = app.sessions.filter(inside).length;
   const start = found && !ui.recentNewer ? app.sessions.findIndex(inside) : 0;
   const shown = app.sessions.slice(start, start + ui.recentLimit);
   const left = app.sessions.length - start - shown.length;
   return [
-    h('p', { class: 'quiet' }, `${periodText()}: ${found ? plural(found, 'visit') : 'no visits'}`),
+    h('p', { class: 'quiet' }, `${periodText(spans.overview)}: ${found ? plural(found, 'visit') : 'no visits'}`),
     start > 0 ? h('button', { type: 'button', onclick: () => { ui.recentNewer = true; ui.recentLimit += start; redraw(); } }, `Show ${plural(start, 'newer visit')}`) : '',
     ...shown.map(session => haul(session, { max: 10, glow: inside(session) })),
     left > 0 ? h('button', { type: 'button', class: 'more', onclick: () => { ui.recentLimit += 10; redraw(); } }, `See more (${count(left)} left)`) : '',
@@ -512,31 +518,28 @@ function overview() {
   const pick = order => owned.map(entry => [...entry.held].sort(order)[0]).sort(order).slice(0, 8);
   const row = (label, names) => names.length > 0 && [h('p', { class: 'quiet' }, label), h('div', { class: 'cells one-row' }, names.map(name => cell(name)))];
 
-  // One period for the chart, the contributions and the activity. Each picker
-  // calls change(), and every part redraws itself.
-  const parts = [];
-  const change = () => { ui.recentNewer = false; parts.forEach(draw => draw()); };
+  const span = spans.overview;
   const chart = h('div');
   const grown = h('div', { class: 'grown' });
   const drawChart = () => {
-    const points = pointsIn(periodRange());
+    const points = pointsIn(periodRange(span));
     const open = chart.querySelector('details')?.open;
     chart.replaceChildren(points.length > 1 ? worthChart(points) : h('p', { class: 'quiet' }, 'Nothing was recorded in this period.'));
     if (open) chart.querySelector('details')?.setAttribute('open', '');
-    const difference = points.length > 1 && ui.period !== 'all' ? points.at(-1).worth - points[0].worth : 0;
+    const difference = points.length > 1 && span.period !== 'all' ? points.at(-1).worth - points[0].worth : 0;
     grown.replaceChildren(...(Math.abs(difference) * (catalog.exalted ?? 0) >= 0.1
-      ? [h('dt', null, 'Change'), h('dd', { class: difference > 0 ? 'up' : 'down', title: periodText() }, money(difference, true))] : []));
+      ? [h('dt', null, 'Change'), h('dd', { class: difference > 0 ? 'up' : 'down', title: periodText(span) }, money(difference, true))] : []));
   };
   const charted = priced && app.series.length > 1;
-  const picker = charted && periodPicker(change);
-  if (charted) {
-    drawChart();
-    parts.push(drawChart, picker.draw);
-  }
+  if (charted) drawChart();
   const recent = h('div');
   const drawRecent = () => recent.replaceChildren(...recentActivity(drawRecent));
   drawRecent();
-  parts.push(drawRecent);
+  const picker = periodPicker(span, () => {
+    ui.recentNewer = false;
+    if (charted) drawChart();
+    drawRecent();
+  });
 
   return h('div', { class: 'view' },
     h('section', { class: 'panel hero' },
@@ -551,11 +554,11 @@ function overview() {
           grown,
           priced && [h('dt', null, 'Exchange rate'), h('dd', { class: 'rate' }, h('span', { class: 'money' }, '1', orb('div')), ' = ', h('span', { class: 'money' }, count(Math.round(catalog.exalted)), orb('ex')))])),
       charted && h('div', null, h('div', { class: 'corner-chip' }, picker), chart)),
-    honours(change, parts),
+    honours(),
     h('div', { class: 'columns' },
       h('div', { class: 'stackup' },
         h('section', { class: 'panel' },
-          h('div', { class: 'head' }, h('h2', null, 'Recent activity'), h('a', { href: link({ view: 'activity' }) }, 'All activity')),
+          h('div', { class: 'head' }, h('h2', null, 'Recent activity'), !charted && picker, h('a', { href: link({ view: 'activity' }) }, 'All activity')),
           recent),
         top.length > 0 && h('section', { class: 'panel' },
           h('div', { class: 'head' }, h('h2', null, 'Most valuable right now'), h('p', { class: 'quiet' }, 'Price change is over 7 days')),
@@ -1017,10 +1020,10 @@ const dateText = time => {
 };
 
 // Start and end of the chosen period. Both custom days count in full, and an empty one leaves that side open.
-function periodRange() {
-  if (ui.period === 'last') return [Date.now() - (ui.days * 24 + ui.hours) * 3_600_000, Infinity];
-  if (ui.period !== 'custom') return [Date.now() - periods[ui.period][1] * 86_400_000, Infinity];
-  const [from, to] = ui.from && ui.to ? [ui.from, ui.to].sort() : [ui.from, ui.to];
+function periodRange(span) {
+  if (span.period === 'last') return [Date.now() - (span.days * 24 + span.hours) * 3_600_000, Infinity];
+  if (span.period !== 'custom') return [Date.now() - periods[span.period][1] * 86_400_000, Infinity];
+  const [from, to] = span.from && span.to ? [span.from, span.to].sort() : [span.from, span.to];
   const end = new Date(`${to}T00:00`);
   end.setDate(end.getDate() + 1);
   return [from ? new Date(`${from}T00:00`).getTime() : -Infinity, to ? end.getTime() : Infinity];
@@ -1028,12 +1031,12 @@ function periodRange() {
 
 // A small button that shows the period and opens a panel to change it. Using a
 // row of the panel picks that row. A field being typed in is left alone.
-function periodPicker(update) {
+function periodPicker(span, update) {
   const first = dateText(app.events[0]?.time ?? Date.now());
   const today = dateText(Date.now());
   const choose = (period, close) => {
-    ui.period = period;
-    if (period === 'custom' && !ui.from && !ui.to) [ui.from, ui.to] = [first, today];
+    span.period = period;
+    if (period === 'custom' && !span.from && !span.to) [span.from, span.to] = [first, today];
     draw();
     update();
     if (close) fold(false);
@@ -1042,13 +1045,13 @@ function periodPicker(update) {
   const length = (name, max) => h('label', null, inputs[name] = h('input', { type: 'number', inputmode: 'numeric', min: 0, max, step: 1, oninput: event => {
     const size = event.target.valueAsNumber;
     // An empty field, or nothing at all in both, waits for the rest to be typed.
-    if (!event.target.validity.valid || Number.isNaN(size) || size + (name === 'days' ? ui.hours : ui.days) === 0) return;
-    ui[name] = size;
+    if (!event.target.validity.valid || Number.isNaN(size) || size + (name === 'days' ? span.hours : span.days) === 0) return;
+    span[name] = size;
     choose('last');
-  }, onchange: event => { event.target.value = ui[name]; } }), name);
+  }, onchange: event => { event.target.value = span[name]; } }), name);
   const date = (name, label) => h('label', null, label, inputs[name] = h('input', { type: 'date', min: first, max: today, onchange: event => {
     if (!event.target.validity.valid) return;
-    ui[name] = event.target.value;
+    span[name] = event.target.value;
     choose('custom');
   } }));
   const option = (id, close) => h('button', { type: 'button', 'data-period': id, onclick: () => choose(id, close) }, periods[id][0]);
@@ -1074,10 +1077,10 @@ function periodPicker(update) {
     panel.style.left = `${Math.max(8, fits ? left : right - width) - left}px`;
   }
   function draw() {
-    label.textContent = periodText(day);
+    label.textContent = periodText(span, day);
     if (box.classList.contains('open')) place();
-    for (const button of panel.querySelectorAll('[data-period]')) button.setAttribute('aria-pressed', String(button.dataset.period === ui.period));
-    for (const [name, input] of Object.entries(inputs)) if (input !== document.activeElement) input.value = ui[name];
+    for (const button of panel.querySelectorAll('[data-period]')) button.setAttribute('aria-pressed', String(button.dataset.period === span.period));
+    for (const [name, input] of Object.entries(inputs)) if (input !== document.activeElement) input.value = span[name];
   }
   fold(false);
   draw();
@@ -1100,7 +1103,7 @@ function typePicker(update) {
 }
 
 function contributionRows() {
-  const [from, to] = periodRange();
+  const [from, to] = periodRange(spans.contributions);
   return contributions(sessions(app.events.filter(event => event.time >= from && event.time < to)), app.catalog.value,
     name => !ui.money || app.catalog.item(name).group === ui.money)
     .filter(row => row.added.size || row.taken.size);
@@ -1127,10 +1130,10 @@ const pieces = row => {
     added > 0 && moved(added), added > 0 && taken > 0 && ' ', taken > 0 && moved(-taken)));
 };
 
-function periodText(date = time => new Date(time).toLocaleDateString(undefined, { dateStyle: 'medium' })) {
-  if (ui.period === 'last') return `Last ${[ui.days && plural(ui.days, 'day'), ui.hours && plural(ui.hours, 'hour')].filter(Boolean).join(' ')}`;
-  if (ui.period !== 'custom') return ui.period === 'all' ? 'All time' : `Last ${periods[ui.period][0]}`;
-  const [from, to] = periodRange();
+function periodText(span, date = time => new Date(time).toLocaleDateString(undefined, { dateStyle: 'medium' })) {
+  if (span.period === 'last') return `Last ${[span.days && plural(span.days, 'day'), span.hours && plural(span.hours, 'hour')].filter(Boolean).join(' ')}`;
+  if (span.period !== 'custom') return span.period === 'all' ? 'All time' : `Last ${periods[span.period][0]}`;
+  const [from, to] = periodRange(span);
   const [first, last] = [Number.isFinite(from) && date(from), Number.isFinite(to) && date(to - 1)];
   if (first && last) return first === last ? first : `${first} to ${last}`;
   return first ? `Since ${first}` : last ? `Until ${last}` : 'All time';
@@ -1157,7 +1160,7 @@ function openBreakdown(row, group = '') {
   const dialog = $('breakdown');
   dialog.replaceChildren(closeButton(dialog),
     h('header', null, h('h2', null, person(row.who)),
-      h('p', { class: 'quiet' }, [periodText(), group, catalog.exalted === null ? 'prices could not be loaded' : 'at today’s prices'].filter(Boolean).join(', '))),
+      h('p', { class: 'quiet' }, [periodText(spans.contributions), group, catalog.exalted === null ? 'prices could not be loaded' : 'at today’s prices'].filter(Boolean).join(', '))),
     h('div', { class: 'body' }, h('table', { class: 'rows' },
       h('thead', null, h('tr', null, h('th', null, 'Item'), h('th', { class: 'r' }, 'Amount'), h('th', { class: 'r' }, 'Each'), h('th', { class: 'r' }, 'Total'))),
       part('Put in', row.added, row.in, 'var(--up)'), part('Taken out', row.taken, row.out, 'var(--down)'),
@@ -1169,7 +1172,7 @@ const breakdownButton = (row, group) => h('div', { class: 'actions' },
   h('button', { type: 'button', 'aria-label': `Item breakdown for ${shortName(row.who)}`, onclick: () => openBreakdown(row, group) }, icon('list'), 'Item breakdown'));
 
 // The front page's row of banners, one for each member, best first.
-function honours(change, parts) {
+function honours() {
   const { catalog, members } = app;
   if (!members.length) return null;
   const priced = catalog.exalted !== null;
@@ -1196,11 +1199,9 @@ function honours(change, parts) {
     rows.length > 8 ? h('p', { class: 'quiet' }, `${plural(rows.length - 8, 'more member')} in the full breakdown`) : '');
   };
   fill();
-  const picker = periodPicker(change);
-  parts.push(fill, picker.draw);
   return h('section', { class: 'panel honours' },
     h('div', { class: 'head' }, h('h2', null, 'Guild contributions'),
-      h('div', { class: 'filters' }, picker, typePicker(fill),
+      h('div', { class: 'filters' }, periodPicker(spans.contributions, fill), typePicker(fill),
         select('I am', me, [['', 'choose yourself'], ...members.map(member => [member.who, shortName(member.who)])], value => { me = value; store.set('me', value); render(); }),
         h('a', { href: link({ view: 'contributions' }) }, 'Full breakdown'))),
     results);
@@ -1237,7 +1238,7 @@ function contributionsView() {
   return h('div', { class: 'view' },
     h('section', { class: 'panel' },
       h('div', { class: 'head' }, h('h2', null, 'Contributions'), h('p', { class: 'quiet' }, 'At today’s prices. Items without a price count as nothing.')),
-      h('div', { class: 'filters' }, periodPicker(fill), typePicker(fill)),
+      h('div', { class: 'filters' }, periodPicker(spans.contributions, fill), typePicker(fill)),
       totals),
     results,
     h('p', { class: 'quiet' }, 'Taking something out and putting it back never counts, no matter how long it took, and neither does taking back what you put in. If someone else takes your item, you keep the credit and they get the minus.'));
