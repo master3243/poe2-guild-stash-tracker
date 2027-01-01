@@ -1,6 +1,6 @@
 import {
   bestGemLevel, classWeapons, collection, contributions, createCatalog, gearGroup, gemInfo, gemRequirement, netByName, ownership, parseCopiedItem, parseStash, replay, sessions, suits, tabLayout,
-} from './model.mjs?v=0.5.29';
+} from './model.mjs?v=0.5.30';
 
 const $ = id => document.getElementById(id);
 const DATA_POLL = 60_000;
@@ -282,7 +282,7 @@ function openDetail(name) {
   const id = watchId(item);
   const same = entry => watchId(app.catalog.item(entry.name)) === id;
   const held = app.slots.filter(same);
-  const past = app.events.filter(event => same(event) && (event.delta || !event.known)).reverse();
+  const past = app.events.filter(event => same(event) && (event.delta || event.made || !event.known)).reverse();
   const watch = h('button', { type: 'button', onclick: () => { toggleWatch(id); label(); } });
   const label = () => { watch.replaceChildren(...(watched.has(id) ? [icon('eyeOff'), 'Stop watching'] : [icon('eye'), 'Watch for this'])); };
   label();
@@ -310,6 +310,7 @@ for (const dialog of document.querySelectorAll('dialog')) dialog.addEventListene
 
 function describeChange(event) {
   if (!event.known && event.action === 'modified') return `changed ${event.tab} to ${count(event.qty)}`;
+  if (event.made) return `filled a stack of 10 shards, making 1 in ${event.tab}`;
   return [moved(event.delta), ` in ${event.tab}`];
 }
 
@@ -393,7 +394,7 @@ function haul(session, { max = 12, expand = false } = {}) {
     items.length > 0 && strip(items, max),
     expand && h('details', null, h('summary', null, `Every movement (${count(session.events.length)})`),
       h('div', { class: 'scroll' }, h('table', { class: 'rows' }, h('tbody', null, [...session.events].reverse().map(event => h('tr', null,
-        h('td', { class: 'quiet' }, clock(event.time)), h('td', null, event.action), h('td', null, event.tab),
+        h('td', { class: 'quiet' }, clock(event.time)), h('td', null, event.made ? 'made from shards' : event.action), h('td', null, event.tab),
         h('td', { class: 'r' }, event.known && event.delta !== 0 && moved(event.delta)), h('td', null, h('span', { 'data-item': event.name, 'data-delta': event.delta && String(event.delta) }, event.name)))))))));
 }
 

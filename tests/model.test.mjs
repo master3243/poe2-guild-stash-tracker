@@ -142,6 +142,43 @@ test('returning something never earns credit, whatever the period', () => {
   assert.deepEqual([old.credit(0), old.holders, old.slots[0].since], [[], [['', 1]], 0]);
 });
 
+test('shards that became an orb were put in, not taken', () => {
+  const full = { ...market, items: { ...market.items, 'Chance Shard': [0.1, 'Currency', 0], 'Orb of Chance': [1, 'Currency', 0] } };
+  const { value } = createCatalog(full);
+  const run = (...rows) => {
+    const { events, slots } = replay(read(...rows));
+    const { series, pools } = ownership(events, slots, value);
+    const stock = slots.reduce((sum, slot) => sum + value(slot.name, slot.qty), 0);
+    assert.ok(Math.abs(series.at(-1).worth - stock) < 1e-9);
+    return {
+      credit: contributions(sessions(events), value).flatMap(item => [...item.added, ...item.taken].map(([name, delta]) => [item.who, name, delta])).sort(),
+      holders: [...pools].flatMap(([name, pool]) => [...pool].filter(([, qty]) => qty > 1e-9).map(([who, qty]) => [who, name, Math.round(qty * 1000) / 1000])).sort(),
+      net: sessions(events).map(session => [session.who, ...session.net].flat()), held: held(slots),
+    };
+  };
+  const shards = (qty, minute, who, action) => row(minute, who, action, 'T', `${qty}× Chance Shard`, 1);
+  const orb = (qty, minute, who, action) => row(minute, who, action, 'T', `${qty}× Orb of Chance`, 2);
+  // 5 and 5 make an orb with nothing left over, and both members own half of it.
+  const even = run(shards(5, 0, 'a', 'added'), shards(5, 60, 'b', 'removed'), orb(1, 60, 'b', 'added'));
+  assert.deepEqual(even.credit, [['a', 'Chance Shard', 5], ['b', 'Chance Shard', 5]]);
+  assert.deepEqual(even.holders, [['a', 'Orb of Chance', 0.5], ['b', 'Orb of Chance', 0.5]]);
+  assert.deepEqual([even.net[0], even.held], [['b', 'Chance Shard', 5], { 'T:2,0:Orb of Chance': 1 }]);
+  // 7 and 8 leave 5, with the orb logged first and added to a stack of 3.
+  const over = run(orb(3, 0, 'a', 'added'), shards(7, 0, 'a', 'added'), orb(4, 60, 'b', 'modified'), shards(5, 60, 'b', 'modified'));
+  assert.deepEqual(over.credit, [['a', 'Chance Shard', 7], ['a', 'Orb of Chance', 3], ['b', 'Chance Shard', 8]]);
+  assert.deepEqual(over.held, { 'T:2,0:Orb of Chance': 4, 'T:1,0:Chance Shard': 5 });
+  // The way the game logs it: the orb, the old shards, then what was left over.
+  const game = run(shards(7, 0, 'a', 'added'), orb(1, 60, 'b', 'added'), shards(7, 60, 'b', 'removed'), shards(2, 60, 'b', 'added'));
+  assert.deepEqual(game.credit, [['a', 'Chance Shard', 7], ['b', 'Chance Shard', 5]]);
+  assert.deepEqual(game.held, { 'T:2,0:Orb of Chance': 1, 'T:1,0:Chance Shard': 2 });
+  assert.deepEqual(game.holders, [['a', 'Orb of Chance', 0.7], ['b', 'Chance Shard', 2], ['b', 'Orb of Chance', 0.3]]);
+  // Shards that really leave, or an orb that comes a while later, count as before.
+  const taken = run(shards(5, 0, 'a', 'added'), shards(5, 60, 'b', 'removed'), orb(1, 61, 'b', 'added'));
+  assert.deepEqual(taken.credit, [['a', 'Chance Shard', 5], ['b', 'Chance Shard', -5], ['b', 'Orb of Chance', 1]]);
+  const other = run(shards(5, 0, 'a', 'added'), shards(5, 60, 'b', 'removed'), orb(1, 60, 'c', 'added'));
+  assert.deepEqual(other.credit, [['a', 'Chance Shard', 5], ['b', 'Chance Shard', -5], ['c', 'Orb of Chance', 1]]);
+});
+
 test('a long break starts a new session', () => {
   const { events } = replay(read(row(0, 'a', 'added', 'T', 'Divine Orb'), row(50, 'a', 'added', 'T', 'Divine Orb', 1)));
   assert.equal(sessions(events).length, 2);

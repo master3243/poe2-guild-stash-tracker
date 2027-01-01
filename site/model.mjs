@@ -59,6 +59,35 @@ export function parseStash(text) {
   return { log: parseLog(csv), guildMotto };
 }
 
+// The game turns every ten of these into an orb by itself. Adding 5 shards to
+// 7 is logged, within the same second, as an added orb, 7 shards taken, and
+// then the 2 that were left over being added.
+const shardOrbs = {
+  'Transmutation Shard': 'Orb of Transmutation', 'Chance Shard': 'Orb of Chance', 'Regal Shard': 'Regal Orb',
+  "Artificer's Shard": "Artificer's Orb", 'Alchemy Shard': 'Orb of Alchemy',
+};
+const SHARDS = 10;
+const CRAFT_GAP = 1000;
+
+// Finds those pairs and corrects them: the member put in the shards it took to
+// reach ten (`crafted` names the orb), and nobody put in the orb (`made`).
+function findCrafts(events) {
+  events.forEach((event, index) => {
+    const orb = shardOrbs[event.name];
+    if (!orb || event.delta >= 0 || event.delta <= -SHARDS) return;
+    const fits = other => other && other.name === orb && other.delta === 1 && !other.made && other.who === event.who &&
+      other.tab === event.tab && other.league === event.league;
+    const near = other => other && Math.abs(other.time - event.time) <= CRAFT_GAP;
+    for (let step = 1; near(events[index - step]) || near(events[index + step]); step++) {
+      const made = [events[index - step], events[index + step]].find(other => near(other) && fits(other));
+      if (!made) continue;
+      Object.assign(event, { action: 'added', delta: SHARDS + event.delta, known: true, crafted: orb });
+      Object.assign(made, { action: 'crafted', delta: 0, made: 1 });
+      return;
+    }
+  });
+}
+
 // The log gives the stack size after each change, so replaying it gives the
 // current contents and the size of every change. Unique tabs reuse one slot
 // number for many items, so a slot is only unique together with an item name.
@@ -66,27 +95,38 @@ export function parseStash(text) {
 // `kept` is the part of a change its member never undid. Taking an item and
 // putting it back, or the reverse, leaves nothing, however long it took.
 export function replay(log) {
+  const keyOf = entry => JSON.stringify([entry.league, entry.tab, entry.x, entry.y, entry.name]);
+  const sizes = new Map();
+  const events = log.map(entry => {
+    const key = keyOf(entry);
+    const before = sizes.get(key);
+    if (entry.action === 'removed') {
+      sizes.delete(key);
+      return { ...entry, delta: -(before ?? entry.qty), known: before !== undefined };
+    }
+    sizes.set(key, entry.qty);
+    // A change to a stack that was there before the log began has no known size.
+    const known = before !== undefined || entry.action === 'added';
+    return { ...entry, delta: known ? entry.qty - (before ?? 0) : 0, known };
+  });
+  findCrafts(events);
+
   const slots = new Map();
   const away = new Map();
   const open = new Map();
   const at = (map, key) => map.get(key) ?? map.set(key, []).get(key);
-  const events = log.map(entry => {
-    const key = JSON.stringify([entry.league, entry.tab, entry.x, entry.y, entry.name]);
+  events.forEach((event, index) => {
+    const entry = log[index];
+    const key = keyOf(entry);
     const hand = JSON.stringify([entry.who, entry.name]);
     const before = slots.get(key);
-    const event = { ...entry, delta: 0, known: true };
     if (entry.action === 'removed') {
-      event.delta = -(before?.qty ?? entry.qty);
-      event.known = Boolean(before);
       slots.delete(key);
-      at(away, hand).push(before?.since ?? 0);
+      if (!event.crafted) at(away, hand).push(before?.since ?? 0);
     } else {
-      // A change to a stack that was there before the log began has no known size.
-      event.known = Boolean(before) || entry.action === 'added';
-      event.delta = event.known ? entry.qty - (before?.qty ?? 0) : 0;
       // An item that only changed slots or was borrowed keeps its first date.
       // Zero means it was there before the log.
-      const since = before?.since ?? (event.known ? at(away, hand).shift() ?? entry.time : 0);
+      const since = before?.since ?? (event.made ? entry.time : event.known ? at(away, hand).shift() ?? entry.time : 0);
       slots.set(key, { key, league: entry.league, tab: entry.tab, name: entry.name, qty: entry.qty, x: entry.x, y: entry.y, since, touched: entry.time });
     }
     event.kept = event.delta;
@@ -99,7 +139,6 @@ export function replay(log) {
       if (!last.kept) moves.pop();
     }
     if (event.kept) moves.push(event);
-    return event;
   });
   return { events, slots: [...slots.values()] };
 }
@@ -267,7 +306,8 @@ export function createCatalog(market) {
 // and `series` the stash worth after each movement, at today's prices, with
 // `parts` splitting it by member. What was there before the log is under ''.
 // Members take their own share of an item first, then an even cut of everyone
-// else's. Putting that item back later restores the shares it came from.
+// else's. Putting that item back later restores the shares it came from. An orb
+// the game made from shards belongs to whoever the shards came from.
 export function ownership(events, slots, value) {
   const pools = new Map();
   const owed = new Map();
@@ -279,11 +319,14 @@ export function ownership(events, slots, value) {
   };
   const start = new Map();
   for (const slot of slots) start.set(slot.name, (start.get(slot.name) ?? 0) + slot.qty);
-  for (const event of events) start.set(event.name, (start.get(event.name) ?? 0) - event.delta);
+  for (const { name, delta, crafted } of events) {
+    start.set(name, (start.get(name) ?? 0) - delta + (crafted ? SHARDS : 0));
+    if (crafted) start.set(crafted, (start.get(crafted) ?? 0) - 1);
+  }
   for (const [name, qty] of start) if (qty > 0) move(name, '', qty);
 
   const points = [];
-  for (const { who, name, delta, time } of events) {
+  for (const { who, name, delta, crafted, time } of events) {
     const pool = at(pools, name);
     const debts = at(owed, JSON.stringify([who, name]));
     let left = Math.abs(delta);
@@ -305,6 +348,14 @@ export function ownership(events, slots, value) {
         const cut = qty * Math.min(1, left / total);
         move(name, giver, -cut);
         debts.set(giver, (debts.get(giver) ?? 0) + cut);
+      }
+    }
+    if (crafted) {
+      const shares = [...pool].filter(([, qty]) => qty > 0);
+      const total = shares.reduce((sum, [, qty]) => sum + qty, 0);
+      for (const [giver, qty] of shares) {
+        move(name, giver, -SHARDS * qty / total);
+        move(crafted, giver, qty / total);
       }
     }
     const parts = new Map(worths);
