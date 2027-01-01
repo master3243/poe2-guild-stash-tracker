@@ -18,14 +18,13 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  publish:
+  # Upload and deploy run in separate jobs, the layout GitHub's own Pages
+  # templates use: by the time the deploy job starts, the artifact is listed.
+  build:
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/configure-pages@v5
+      - uses: actions/checkout@v7
+      - uses: actions/configure-pages@v6
       - name: Download and verify encrypted data
         env:
           GH_TOKEN: ${{ github.token }}
@@ -35,8 +34,25 @@ jobs:
           [[ "$EXPECTED" =~ ^[0-9a-f]{64}$ ]]
           gh release download stash-data --pattern stash.csv.gz.enc --dir site
           echo "$EXPECTED  site/stash.csv.gz.enc" | sha256sum --check
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: site
-      - uses: actions/deploy-pages@v4
-        id: deployment
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy_retry.outputs.page_url || steps.deploy.outputs.page_url }}
+    steps:
+      # deploy-pages does not retry its artifact lookup, which GitHub can
+      # briefly miss. Try once more after a pause before failing the run.
+      - uses: actions/deploy-pages@v5
+        id: deploy
+        continue-on-error: true
+      - name: Wait before retrying the deploy
+        if: steps.deploy.outcome == 'failure'
+        run: sleep 60
+      - uses: actions/deploy-pages@v5
+        id: deploy_retry
+        if: steps.deploy.outcome == 'failure'
