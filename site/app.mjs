@@ -1,6 +1,6 @@
 import {
   bestGemLevel, classWeapons, collection, contributions, createCatalog, gearGroup, gemInfo, gemRequirement, netByName, ownership, parseCopiedItem, parseStash, replay, sessions, suits, tabLayout,
-} from './model.mjs?v=0.5.38';
+} from './model.mjs?v=0.5.39';
 
 const $ = id => document.getElementById(id);
 const DATA_POLL = 60_000;
@@ -134,10 +134,17 @@ function money(divine, signed) {
 // For places that can only hold text.
 const moneyText = divine => amount(divine).join(' ');
 
-function toast(text) {
-  const note = h('p', null, text);
+// With something to open, the note can be clicked, and stays longer. It waits while pointed at.
+function toast(text, open) {
+  let timer;
+  const leave = () => { timer = setTimeout(() => note.remove(), open ? 25_000 : 7000); };
+  const note = h('div', { class: 'note', onpointerenter: () => clearTimeout(timer), onpointerleave: () => { clearTimeout(timer); leave(); } },
+    open ? [
+      h('button', { type: 'button', class: 'linkish', onclick: () => { clearTimeout(timer); note.remove(); open(); } }, h('span', null, text), h('small', null, 'Click to see it')),
+      h('button', { type: 'button', class: 'linkish close', 'aria-label': 'Dismiss', onclick: () => { clearTimeout(timer); note.remove(); } }, '×'),
+    ] : text);
   $('toasts').append(note);
-  setTimeout(() => note.remove(), 7000);
+  leave();
 }
 
 async function copy(text, message) {
@@ -392,7 +399,7 @@ function bubbles(net) {
 }
 
 // One visit to the stash. Clicking it shows which tabs were used.
-function haul(session, { max = 12, glow } = {}) {
+function haul(session, { max = 12, glow, opened = false } = {}) {
   const value = ([name, delta]) => Math.abs(app.catalog.value(name, delta));
   const sorted = net => [...net].sort((a, b) => value(b) - value(a));
   const cells = net => strip(net.map(([name, delta]) => ({ name, delta })), max);
@@ -411,15 +418,16 @@ function haul(session, { max = 12, glow } = {}) {
         h('td', { class: 'r' }, event.known && event.delta !== 0 && moved(event.delta)), h('td', null, h('span', { 'data-item': event.name, 'data-delta': event.delta && String(event.delta) }, event.name)))))))));
   const arrow = h('button', { type: 'button', class: 'linkish arrow', 'aria-label': 'Details of this visit' }, icon('down'));
   const extra = h('div', { class: 'extra-slot' });
+  let open = opened || openVisits.has(id);
   const draw = () => {
-    const open = openVisits.has(id);
     arrow.setAttribute('aria-expanded', String(open));
     extra.replaceChildren(open ? details() : '');
   };
   const card = h('article', { class: `haul${glow ?? isNew ? ' new' : ''}`, onclick: event => {
     // Items, links and the opened details keep their own clicks.
     if (!arrow.contains(event.target) && event.target.closest('button, a, .extra')) return;
-    if (!openVisits.delete(id)) openVisits.add(id);
+    open = !open;
+    if (!opened) openVisits[open ? 'add' : 'delete'](id);
     draw();
   } },
     h('div', { class: 'line' },
@@ -1514,14 +1522,27 @@ async function refresh() {
   }
 }
 
+// What one member did in an update, in a window over the page.
+function openUpdate(events) {
+  hideTip();
+  const dialog = $('breakdown');
+  dialog.replaceChildren(closeButton(dialog),
+    h('header', null, h('h2', null, 'New in the stash')),
+    h('div', { class: 'body update' }, sessions(events).map(session => haul(session, { max: 24, glow: false, opened: true })),
+      h('p', null, h('a', { href: link({ view: 'activity' }), onclick: () => dialog.close() }, 'All activity'))));
+  if (!dialog.open) dialog.showModal();
+  dialog.scrollTop = 0;
+}
+
 function announce(events) {
   for (const who of new Set(events.map(event => event.who))) {
-    const net = netByName(events.filter(event => event.who === who));
+    const own = events.filter(event => event.who === who);
+    const net = netByName(own);
     const added = [...net].filter(([, delta]) => delta > 0).sort((a, b) => app.catalog.value(...b) - app.catalog.value(...a));
-    if (added.length) toast([shortName(who), ...added.slice(0, 3).map(([name, delta]) => [' ', moved(delta), ` ${name}`]), added.length > 3 && ` and ${added.length - 3} more`]);
+    if (added.length) toast([shortName(who), ...added.slice(0, 3).map(([name, delta]) => [' ', moved(delta), ` ${name}`]), added.length > 3 && ` and ${added.length - 3} more`], () => openUpdate(own));
   }
   const arrived = events.filter(event => event.delta > 0 && watched.has(watchId(app.catalog.item(event.name))));
-  for (const event of arrived) toast(`On your watch list: ${event.name} is in ${event.tab}`);
+  for (const event of arrived) toast(`On your watch list: ${event.name} is in ${event.tab}`, () => openDetail(event.name));
 }
 
 $('unlock').addEventListener('submit', event => {

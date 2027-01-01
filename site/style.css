@@ -302,9 +302,12 @@ footer { padding-block: 1.25rem 2rem; color: var(--dim); font-size: 0.97rem; dis
 /* Pinned to the corner only where the page leaves an empty margin there. */
 @media (min-width: 90rem) { .source { position: fixed; z-index: 5; left: 1rem; bottom: 0.55rem; } }
 #toasts { position: fixed; z-index: 60; right: 1rem; bottom: 1rem; display: grid; gap: 0.5rem; max-width: min(24rem, calc(100vw - 2rem)); }
-#toasts p { padding: 0.75rem 1rem; background: #1e1710; border: 1px solid var(--gold); box-shadow: 0 10px 30px #000c; animation: arrive 0.25s ease-out; }
+#toasts .note { display: flex; gap: 0.5rem; padding: 0.75rem 1rem; background: #1e1710; border: 1px solid var(--gold); box-shadow: 0 10px 30px #000c; animation: arrive 0.25s ease-out; }
+#toasts .linkish { text-decoration: none; } #toasts .linkish:first-child { flex: 1; } #toasts small { display: block; margin-top: 0.15rem; color: var(--gold); font-size: 0.9rem; } #toasts .linkish:hover small { text-decoration: underline; text-underline-offset: 3px; }
+#toasts .close { align-self: start; padding: 0 0.3rem; color: var(--dim); font-size: 1.3rem; line-height: 1; } #toasts .close:hover { color: var(--ink); }
+.update { padding: 0.4rem 1.1rem 1rem; } .update > p { margin-top: 0.8rem; }
 @keyframes arrive { from { transform: translateY(0.75rem); opacity: 0; } }
-@media (prefers-reduced-motion: reduce) { #toasts p { animation: none; } .finder, .hero .also > * { transition: none; } }
+@media (prefers-reduced-motion: reduce) { #toasts .note { animation: none; } .finder, .hero .also > * { transition: none; } }
 
 @media (max-width: 60rem) {
   .columns, .hero, .tab-body { grid-template-columns: minmax(0, 1fr); }
