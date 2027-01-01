@@ -1,6 +1,6 @@
 import {
   bestGemLevel, collection, contributions, createCatalog, gemInfo, gemRequirement, netByName, parseCopiedItem, parseLog, replay, sessions, tabLayout, worthSeries,
-} from './model.mjs?v=0.5.9';
+} from './model.mjs?v=0.5.10';
 
 const $ = id => document.getElementById(id);
 const DATA_POLL = 60_000;
@@ -761,14 +761,17 @@ function periodText() {
 function openBreakdown(row, group = '') {
   hideTip();
   const { catalog } = app;
-  const part = (label, items, total) => items.size > 0 && h('tbody', null,
-    h('tr', { class: 'sum' }, h('th', { scope: 'rowgroup' }, label), h('td', { class: 'r num' }, count(pieceCount(items))), h('td'), h('td', { class: 'r num' }, catalog.exalted !== null && worth(total))),
+  // Every bar is measured against the biggest line in either list, so they can all be compared.
+  const most = Math.max(...[...row.added, ...row.taken].map(([name, delta]) => Math.abs(catalog.value(name, delta))), 1e-9);
+  const part = (label, items, total, color) => items.size > 0 && h('tbody', null,
+    h('tr', { class: 'sum' }, h('th', { scope: 'rowgroup' }, label), h('td', { class: 'r num' }, `×${count(pieceCount(items))}`), h('td'), h('td', { class: 'r num' }, catalog.exalted !== null && worth(total))),
     [...items].map(([name, delta]) => ({ name, item: catalog.item(name), qty: Math.abs(delta), worth: Math.abs(catalog.value(name, delta)) }))
       .sort((a, b) => b.worth - a.worth || b.qty - a.qty)
       .map(({ name, item, qty, worth: value }) => h('tr', null,
         h('td', null, h('button', { type: 'button', class: 'linkish item', onclick: () => openDetail(name) },
-          h('span', { class: `cell ${item.rarity}` }, picture(item)), h('span', null, h('span', { class: `name-${item.rarity}` }, item.title), item.base && h('small', null, item.base)))),
-        h('td', { class: 'r' }, count(qty)),
+          h('span', { class: `cell ${item.rarity}` }, picture(item)), h('span', null, h('span', { class: `name-${item.rarity}` }, item.title), item.base && h('small', null, item.base),
+            value > 0 && h('i', { class: 'share', title: `${trim(value / total * 100)}% of everything ${label.toLowerCase()}`, vars: { '--part': percent(value / most), '--fill': color } })))),
+        h('td', { class: 'r' }, `×${count(qty)}`),
         item.price === null ? h('td', { class: 'r quiet', colspan: 2 }, 'no known price')
           : [h('td', { class: 'r quiet' }, money(item.price)), h('td', { class: 'r num' }, money(value))])));
   const dialog = $('breakdown');
@@ -777,7 +780,7 @@ function openBreakdown(row, group = '') {
       h('p', { class: 'quiet' }, [periodText(), group, catalog.exalted === null ? 'prices could not be loaded' : 'at today’s prices'].filter(Boolean).join(', '))),
     h('div', { class: 'body' }, h('table', { class: 'rows' },
       h('thead', null, h('tr', null, h('th', null, 'Item'), h('th', { class: 'r' }, 'Amount'), h('th', { class: 'r' }, 'Each'), h('th', { class: 'r' }, 'Total'))),
-      part('Put in', row.added, row.in), part('Taken out', row.taken, row.out),
+      part('Put in', row.added, row.in, 'var(--up)'), part('Taken out', row.taken, row.out, 'var(--down)'),
       catalog.exalted !== null && h('tfoot', null, h('tr', { class: 'sum' }, h('th', { colspan: 3 }, 'Difference'), h('td', { class: 'r num' }, net(row.in - row.out)))))));
   dialog.showModal();
   dialog.scrollTop = 0;
