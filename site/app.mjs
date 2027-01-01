@@ -1,6 +1,6 @@
 import {
   bestGemLevel, classWeapons, collection, contributions, createCatalog, gearGroup, gemInfo, gemRequirement, netByName, ownership, parseCopiedItem, parseStash, replay, sessions, suits, tabLayout,
-} from './model.mjs?v=0.5.33';
+} from './model.mjs?v=0.5.34';
 
 const $ = id => document.getElementById(id);
 const DATA_POLL = 60_000;
@@ -416,9 +416,15 @@ function dollarGuess() {
   if (!low || Date.now() - Date.parse(at) > 7 * 24 * 3_600_000) return null;
   const each = [...new Set([low, high])].map(value => `$${Number(value.toPrecision(2))}`).join(' to ');
   const guess = Number((app.worth * Math.sqrt(low * high)).toPrecision(2));
-  return guess >= 0.01 && h('span', { title: `Just for fun: a divine goes for about ${each} online, checked ${day(Date.parse(at))}` },
+  return guess >= 0.01 && h('span', { class: 'guess', title: `Just for fun: a divine goes for about ${each} online, checked ${day(Date.parse(at))}` },
     `≈ $${guess < 10 ? guess.toFixed(2) : count(guess)}`);
 }
+
+// The guess stays out of sight until the worth is hovered or tapped. Tapping elsewhere hides it.
+document.addEventListener('pointerdown', event => {
+  const open = document.querySelector('.figure.open');
+  if (open && !open.contains(event.target)) open.classList.remove('open');
+});
 
 function overview() {
   const { catalog, slots, events } = app;
@@ -445,7 +451,7 @@ function overview() {
       h('div', null,
         h('h2', null, priced ? 'The stash is worth' : 'The stash holds'),
         priced
-          ? h('p', { class: 'figure' }, (app.worth >= 1 ? app.worth : app.worth * catalog.exalted).toLocaleString(undefined, { maximumFractionDigits: 1 }), orb(app.worth >= 1 ? 'div' : 'ex'),
+          ? h('p', { class: 'figure', onclick: event => event.pointerType !== 'mouse' && event.currentTarget.classList.toggle('open') }, (app.worth >= 1 ? app.worth : app.worth * catalog.exalted).toLocaleString(undefined, { maximumFractionDigits: 1 }), orb(app.worth >= 1 ? 'div' : 'ex'),
             app.worth >= 1 && h('span', { class: 'also' }, h('span', null, '= ', count(Math.round(app.worth * catalog.exalted)), orb('ex')), dollarGuess()))
           : h('p', { class: 'figure' }, count(slots.length), ' items'),
         h('dl', null,
