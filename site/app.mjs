@@ -1,6 +1,6 @@
 import {
   bestGemLevel, collection, contributions, createCatalog, gemInfo, gemRequirement, netByName, ownership, parseCopiedItem, parseStash, replay, sessions, tabLayout,
-} from './model.mjs?v=0.5.23';
+} from './model.mjs?v=0.5.24';
 
 const $ = id => document.getElementById(id);
 const DATA_POLL = 60_000;

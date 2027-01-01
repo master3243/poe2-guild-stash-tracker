@@ -223,7 +223,7 @@ dialog .body li { display: flex; justify-content: space-between; gap: 1rem; padd
 .rows .cell, .mini { width: 2.5rem; }
 .scroll { overflow-x: auto; }
 .linkish { all: unset; cursor: pointer; }
-.linkish:hover { text-decoration: underline; text-underline-offset: 3px; } .linkish:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+.linkish:hover { text-decoration: underline; text-underline-offset: 3px; } tr[data-item] .linkish:hover { text-decoration: none; } .linkish:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
 
 /* Stash */
 .filters { display: flex; flex-wrap: wrap; gap: 0.5rem 0.75rem; align-items: center; margin-bottom: 1rem; }
