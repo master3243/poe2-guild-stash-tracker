@@ -1,6 +1,6 @@
 import {
   bestGemLevel, classWeapons, collection, contributions, createCatalog, gearGroup, gemInfo, gemRequirement, netByName, ownership, parseCopiedItem, parseStash, replay, sessions, suits, tabLayout,
-} from './model.mjs?v=0.5.35';
+} from './model.mjs?v=0.5.36';
 
 const $ = id => document.getElementById(id);
 const DATA_POLL = 60_000;
@@ -39,6 +39,8 @@ const icons = {
   chest: 'M4 10a5 5 0 0 1 5-5h6a5 5 0 0 1 5 5v9H4zM4 12h6M14 12h6M10 10h4v5h-4z',
   history: 'M3.5 12a8.5 8.5 0 1 0 2.6-6.1L3.5 8.4M3.5 3.8v4.6h4.6M12 7.5V12l3 2',
   chart: 'M3 21h18M6 17v-5M12 17V4M18 17V9',
+  calendar: 'M4 6h16v14H4zM4 10.500h16M8 3v4M16 3v4',
+  down: 'M6 9l6 6 6-6',
   search: 'M10.5 17a6.500 6.500 0 1 0 0-13 6.500 6.500 0 0 0 0 13zM15.300 15.300 21 21',
   close: 'M5 5l14 14M19 5 5 19',
   list: 'M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01',
@@ -390,7 +392,7 @@ function haul(session, { max = 12, expand = false, glow } = {}) {
   return h('article', { class: `haul${glow ?? isNew ? ' new' : ''}` },
     h('div', { class: 'line' },
       h('p', null, person(session.who), ' ', actions, ` in ${[...session.tabs].join(', ')}`, isNew && h('span', { class: 'new-tag', title: 'Since your last visit' }, 'New')),
-      h('p', { class: 'quiet' }, worth !== 0 && h('span', { class: `num ${worth > 0 ? 'up' : 'down'}` }, money(worth, true)), ' ', h('time', { title: new Date(session.end).toLocaleString() }, ago(session.end)))),
+      h('p', { class: 'quiet' }, worth !== 0 && h('span', { class: 'moved price', title: `${worth > 0 ? 'Added' : 'Took out'} this much, at today’s prices` }, money(worth, true)), ' ', h('time', { title: new Date(session.end).toLocaleString() }, ago(session.end)))),
     items.length > 0 && strip(items, max),
     expand && h('details', null, h('summary', null, `Every movement (${count(session.events.length)})`),
       h('div', { class: 'scroll' }, h('table', { class: 'rows' }, h('tbody', null, [...session.events].reverse().map(event => h('tr', null,
@@ -463,9 +465,9 @@ function overview() {
   const row = (label, names) => names.length > 0 && [h('p', { class: 'quiet' }, label), h('div', { class: 'cells one-row' }, names.map(name => cell(name)))];
 
   // One period for the chart, the contributions and the activity. Each picker
-  // calls change(), and every part redraws itself, except the picker in use.
+  // calls change(), and every part redraws itself.
   const parts = [];
-  const change = picker => { ui.recentNewer = false; parts.forEach(draw => draw(picker)); };
+  const change = () => { ui.recentNewer = false; parts.forEach(draw => draw()); };
   const chart = h('div');
   const grown = h('div', { class: 'grown' });
   const drawChart = () => {
@@ -481,7 +483,7 @@ function overview() {
   const picker = charted && periodPicker(change);
   if (charted) {
     drawChart();
-    parts.push(drawChart, source => source !== picker && picker.draw());
+    parts.push(drawChart, picker.draw);
   }
   const recent = h('div');
   const drawRecent = () => recent.replaceChildren(...recentActivity(drawRecent));
@@ -500,7 +502,7 @@ function overview() {
           h('dt', null, 'Holding'), h('dd', null, `${plural(slots.length, 'stack')} in ${plural(app.tabs.length, 'tab')}`),
           grown,
           priced && [h('dt', null, 'Exchange rate'), h('dd', { class: 'rate' }, h('span', { class: 'money' }, '1', orb('div')), ' = ', h('span', { class: 'money' }, count(Math.round(catalog.exalted)), orb('ex')))])),
-      charted && h('div', null, h('div', { class: 'filters' }, picker), chart)),
+      charted && h('div', null, h('div', { class: 'corner-chip' }, picker), chart)),
     honours(change, parts),
     h('div', { class: 'columns' },
       h('div', { class: 'stackup' },
@@ -959,7 +961,7 @@ function activity() {
 
 /* ---------- Contributions ---------- */
 
-const periods = { all: ['All time', Infinity], month: ['30 days', 30], week: ['7 days', 7], last: ['Days + hours'], custom: ['Dates'] };
+const periods = { all: ['All time', Infinity], month: ['30 days', 30], week: ['7 days', 7], last: ['Last'], custom: ['Dates'] };
 // The local date as a date field writes it: 2026-12-31.
 const dateText = time => {
   const date = new Date(time);
@@ -976,36 +978,72 @@ function periodRange() {
   return [from ? new Date(`${from}T00:00`).getTime() : -Infinity, to ? end.getTime() : Infinity];
 }
 
-// Redraws only itself and calls back with itself, so a half-typed date keeps its focus.
+// A small button that shows the period and opens a panel to change it. Using a
+// row of the panel picks that row. A field being typed in is left alone.
 function periodPicker(update) {
-  const box = h('div', { class: 'period' });
   const first = dateText(app.events[0]?.time ?? Date.now());
   const today = dateText(Date.now());
-  const field = (label, name) => h('label', null, label, h('input', { type: 'date', value: ui[name], min: first, max: today, onchange: event => {
-    if (!event.target.validity.valid) return;
-    ui[name] = event.target.value;
-    update(box);
-  } }));
-  // An empty field, or nothing at all in both, waits for the rest to be typed.
-  const length = (label, name, max) => h('label', null, h('input', { type: 'number', inputmode: 'numeric', min: 0, max, step: 1, value: ui[name], oninput: event => {
+  const choose = (period, close) => {
+    ui.period = period;
+    if (period === 'custom' && !ui.from && !ui.to) [ui.from, ui.to] = [first, today];
+    draw();
+    update();
+    if (close) fold(false);
+  };
+  const inputs = {};
+  const length = (name, max) => h('label', null, inputs[name] = h('input', { type: 'number', inputmode: 'numeric', min: 0, max, step: 1, oninput: event => {
     const size = event.target.valueAsNumber;
+    // An empty field, or nothing at all in both, waits for the rest to be typed.
     if (!event.target.validity.valid || Number.isNaN(size) || size + (name === 'days' ? ui.hours : ui.days) === 0) return;
     ui[name] = size;
-    update(box);
-  }, onchange: event => { event.target.value = ui[name]; } }), label);
-  const draw = () => box.replaceChildren(
-    segments('Period', ui.period, Object.entries(periods).map(([id, [label]]) => [id, label]), value => {
-      ui.period = value;
-      if (value === 'custom' && !ui.from && !ui.to) [ui.from, ui.to] = [first, today];
-      draw();
-      box.querySelector('[aria-pressed=true]').focus({ preventScroll: true });
-      update(box);
-    }),
-    ...(ui.period === 'custom' ? [field('From', 'from'), field('To', 'to')] : ui.period === 'last' ? [length('days', 'days', 3650), length('hours', 'hours', 23)] : []));
+    choose('last');
+  }, onchange: event => { event.target.value = ui[name]; } }), name);
+  const date = (name, label) => h('label', null, label, inputs[name] = h('input', { type: 'date', min: first, max: today, onchange: event => {
+    if (!event.target.validity.valid) return;
+    ui[name] = event.target.value;
+    choose('custom');
+  } }));
+  const option = (id, close) => h('button', { type: 'button', 'data-period': id, onclick: () => choose(id, close) }, periods[id][0]);
+  const label = h('span');
+  const chip = h('button', { type: 'button', class: 'chip', title: 'Change the period', onclick: () => fold(!box.classList.contains('open')) }, icon('calendar'), label, icon('down'));
+  const panel = h('div', { class: 'period-panel', role: 'group', 'aria-label': 'Period' },
+    h('div', { class: 'presets' }, option('all', true), option('month', true), option('week', true)),
+    h('div', null, option('last'), length('days', 3650), length('hours', 23)),
+    h('div', null, option('custom'), h('div', { class: 'dates' }, date('from', 'from'), date('to', 'to'))));
+  const box = h('div', { class: 'period' }, chip, panel);
+  function fold(open) {
+    box.classList.toggle('open', open);
+    chip.setAttribute('aria-expanded', String(open));
+    if (!open) return panel.contains(document.activeElement) && chip.focus({ preventScroll: true });
+    place();
+  }
+  // Keeps the open panel on the screen, whichever side the button is on and however wide it gets.
+  function place() {
+    panel.style.left = '0';
+    const { left, width } = panel.getBoundingClientRect();
+    const { right } = chip.getBoundingClientRect();
+    const fits = left + width <= document.documentElement.clientWidth - 8;
+    panel.style.left = `${Math.max(8, fits ? left : right - width) - left}px`;
+  }
+  function draw() {
+    label.textContent = periodText(day);
+    if (box.classList.contains('open')) place();
+    for (const button of panel.querySelectorAll('[data-period]')) button.setAttribute('aria-pressed', String(button.dataset.period === ui.period));
+    for (const [name, input] of Object.entries(inputs)) if (input !== document.activeElement) input.value = ui[name];
+  }
+  fold(false);
   draw();
   box.draw = draw;
+  box.fold = fold;
   return box;
 }
+// A click elsewhere or Escape closes the panel.
+document.addEventListener('pointerdown', event => {
+  for (const box of document.querySelectorAll('.period.open')) if (!box.contains(event.target)) box.fold(false);
+});
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape') for (const box of document.querySelectorAll('.period.open')) box.fold(false);
+});
 
 // The chosen kind of item applies to the front page and the full breakdown alike.
 function typePicker(update) {
@@ -1041,11 +1079,10 @@ const pieces = row => {
     added > 0 && moved(added), added > 0 && taken > 0 && ' ', taken > 0 && moved(-taken)));
 };
 
-function periodText() {
+function periodText(date = time => new Date(time).toLocaleDateString(undefined, { dateStyle: 'medium' })) {
   if (ui.period === 'last') return `Last ${[ui.days && plural(ui.days, 'day'), ui.hours && plural(ui.hours, 'hour')].filter(Boolean).join(' ')}`;
-  if (ui.period !== 'custom') return periods[ui.period][0];
+  if (ui.period !== 'custom') return ui.period === 'all' ? 'All time' : `Last ${periods[ui.period][0]}`;
   const [from, to] = periodRange();
-  const date = time => new Date(time).toLocaleDateString(undefined, { dateStyle: 'medium' });
   const [first, last] = [Number.isFinite(from) && date(from), Number.isFinite(to) && date(to - 1)];
   if (first && last) return first === last ? first : `${first} to ${last}`;
   return first ? `Since ${first}` : last ? `Until ${last}` : 'All time';
@@ -1112,12 +1149,12 @@ function honours(change, parts) {
   };
   fill();
   const picker = periodPicker(change);
-  parts.push(fill, source => source !== picker && picker.draw());
+  parts.push(fill, picker.draw);
   return h('section', { class: 'panel honours' },
     h('div', { class: 'head' }, h('h2', null, 'Guild contributions'),
-      h('div', { class: 'filters' }, typePicker(fill), h('a', { href: link({ view: 'contributions' }) }, 'Full breakdown'))),
-    h('div', { class: 'filters' }, picker,
-      select('I am', me, [['', 'choose yourself'], ...members.map(member => [member.who, shortName(member.who)])], value => { me = value; store.set('me', value); render(); })),
+      h('div', { class: 'filters' }, picker, typePicker(fill),
+        select('I am', me, [['', 'choose yourself'], ...members.map(member => [member.who, shortName(member.who)])], value => { me = value; store.set('me', value); render(); }),
+        h('a', { href: link({ view: 'contributions' }) }, 'Full breakdown'))),
     results);
 }
 
