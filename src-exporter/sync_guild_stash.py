@@ -9,7 +9,9 @@ import subprocess
 import sys
 import tempfile
 import webbrowser
+from contextlib import contextmanager
 from datetime import datetime, timezone
+from enum import IntEnum
 from pathlib import Path
 
 from fetch_guild_stash import ORIGIN, ExportError, GuildAccessError, GuildHistory, get_session, movements, write_export, year_ago
@@ -18,6 +20,27 @@ from windows_credentials import read_credential, save_credential
 
 ROOT = Path(__file__).resolve().parents[1]
 CSV_NAME = "stash.csv"
+SYNC_COUNT_PREFIX = "stash-sync-count="
+
+
+class ExportResult(IntEnum):
+    UNCHANGED = 0
+    FAILED = 1
+    UPDATED = 10
+    COOKIE_REQUIRED = 20
+    SANITY_FAILED = 21
+    CANCELLED = 130
+
+
+@contextmanager
+def exclusive_lock(path, busy_message):
+    with path.open("a+b") as lock:
+        lock.seek(0)
+        try:
+            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+        except OSError:
+            raise ExportError(busy_message) from None
+        yield
 
 
 class SanityError(Exception):
@@ -113,9 +136,13 @@ def fetch_new(history, now, entries):
     return sorted(new_entries, key=event_key)
 
 
-def fetch_with_session(guild, now, entries):
+def fetch_with_session(guild, now, entries, *, unattended=False):
     if os.environ.get("POESESSID"):
-        return fetch_new(GuildHistory(guild, get_session()), now, entries)
+        try:
+            session = get_session()
+        except ExportError as error:
+            raise GuildAccessError(str(error)) from None
+        return fetch_new(GuildHistory(guild, session), now, entries)
 
     target = f"PoE2 Guild Stash/{guild}"
     try:
@@ -129,7 +156,12 @@ def fetch_with_session(guild, now, entries):
         try:
             return fetch_new(GuildHistory(guild, saved), now, entries)
         except GuildAccessError:
+            if unattended:
+                raise
             print("Saved cookie was rejected. Paste a current one.", file=sys.stderr)
+
+    if unattended:
+        raise GuildAccessError("No saved POESESSID. Run export.cmd and choose to remember the cookie.")
 
     url = f"{ORIGIN}/guild/profile/{guild}/stash-history"
     try:
@@ -236,25 +268,19 @@ def publish_dashboard(root):
         raise ExportError("Local export saved. Publishing did not complete.") from None
 
 
-def sync(root, *, publish=False, publish_only=False):
+def sync(root, *, publish=False, publish_only=False, unattended=False):
     output = root / "exported"
     raw_directory = output / "raw"
     raw_directory.mkdir(parents=True, exist_ok=True)
     config_path = output / "config.json"
     csv_path = output / CSV_NAME
 
-    with (output / ".sync.lock").open("a+b") as lock:
-        lock.seek(0)
-        try:
-            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
-        except OSError:
-            raise ExportError("Another guild stash sync is already running.") from None
-
+    with exclusive_lock(output / ".sync.lock", "Another guild stash sync is already running."):
         config, entries = load_archive(config_path, raw_directory, rebuild_empty=not publish_only)
         config = migrate_export_files(config_path, csv_path, config)
         if publish_only:
             publish_dashboard(root)
-            return
+            return 0, False
         if entries:
             print(f"Checked {len(entries):,} saved raw movements.")
         else:
@@ -262,29 +288,41 @@ def sync(root, *, publish=False, publish_only=False):
         now = datetime.now(timezone.utc).replace(microsecond=0)
         start = config["last_date"] if entries else year_ago(now).isoformat()
         print(f"Fetching movements from {start} through {now.isoformat()}.", flush=True)
-        new_entries = fetch_with_session(str(config["guild_id"]), now, entries)
+        new_entries = fetch_with_session(str(config["guild_id"]), now, entries, unattended=unattended)
         save_archive(config_path, raw_directory, csv_path, config, entries, new_entries)
         load_archive(config_path, raw_directory)
         print(f"Saved {len(new_entries):,} new movements. CSV contains {len(entries) + len(new_entries):,} rows.")
         print(csv_path, flush=True)
         if publish:
             publish_dashboard(root)
+            if unattended and not new_entries:
+                previous = config.get("publication")
+                return 0, load_json(config_path).get("publication") != previous
+        return len(new_entries), bool(new_entries)
 
 
 def main():
+    options = sys.argv[1:]
+    unattended = "--unattended" in options
     try:
-        sync(ROOT, publish="--publish" in sys.argv[1:], publish_only="--publish-only" in sys.argv[1:])
+        count, updated = sync(ROOT, publish="--publish" in options, publish_only="--publish-only" in options,
+                              unattended=unattended)
     except SanityError as error:
         print(f"SANITY CHECK FAILED: {error}", file=sys.stderr)
         print("Fix the issue, or delete exported/raw/ and rerun to fetch the last year.", file=sys.stderr)
-        return 1
+        return ExportResult.SANITY_FAILED if unattended else ExportResult.FAILED
+    except GuildAccessError as error:
+        print(f"Cookie required: {error}", file=sys.stderr)
+        return ExportResult.COOKIE_REQUIRED if unattended else ExportResult.FAILED
     except (ExportError, OSError, OverflowError, ValueError) as error:
         print(f"Sync failed: {error}", file=sys.stderr)
-        return 1
+        return ExportResult.FAILED
     except KeyboardInterrupt:
         print("\nSync cancelled.", file=sys.stderr)
-        return 130
-    return 0
+        return ExportResult.CANCELLED
+    if unattended:
+        print(f"{SYNC_COUNT_PREFIX}{count}", flush=True)
+    return ExportResult.UPDATED if unattended and updated else ExportResult.UNCHANGED
 
 
 if __name__ == "__main__":
