@@ -120,18 +120,20 @@ main { flex: 1; padding-bottom: 3rem; }
 .card .text { white-space: pre-line; color: var(--dim); }
 .card .worth { font-size: 1.15rem; }
 #tip { position: fixed; z-index: 50; top: 0; left: 0; width: max-content; max-width: min(25rem, calc(100vw - 1rem)); pointer-events: none; box-shadow: 0 12px 40px #000e; }
-#detail { width: min(38rem, calc(100vw - 1.5rem)); max-height: calc(100dvh - 2rem); padding: 0; color: inherit; background: #0c0a08; border: 1px solid var(--bronze); overflow-y: auto; }
-#detail::backdrop { background: #000b; }
-#detail .card { border: 0; } #detail .corner + .card header { padding-inline: 3.25rem; }
+dialog { width: min(38rem, calc(100vw - 1.5rem)); max-height: calc(100dvh - 2rem); padding: 0; color: inherit; background: #0c0a08; border: 1px solid var(--bronze); overflow-y: auto; }
+dialog::backdrop { background: #000b; }
+dialog .card { border: 0; } dialog .corner + .card header { padding-inline: 3.25rem; }
 /* Stays in the corner while the dialog scrolls, without taking up room. */
-#detail .corner { position: sticky; z-index: 1; top: 0; height: 0; display: flex; justify-content: end; }
-#detail .corner button { flex: none; width: 2.5rem; height: 2.5rem; padding: 0; margin: 0.4rem; border-color: transparent; background: none; color: var(--dim); font-size: 1.7rem; line-height: 1; }
-#detail .corner button:hover { color: #fff; border-color: var(--gold); }
-#detail .art { display: grid; place-items: center; height: 11rem; padding: 0.75rem; background: radial-gradient(closest-side, #262d54, #0c0e1b); }
-#detail .art img { max-width: 100%; height: 100%; object-fit: contain; }
-#detail .body { padding: 0.9rem 1.1rem 1.1rem; display: grid; gap: 1rem; border-top: 1px solid var(--line); }
-#detail .body ul { margin: 0.3rem 0 0; padding: 0; list-style: none; }
-#detail .body li { display: flex; justify-content: space-between; gap: 1rem; padding: 0.25rem 0; border-bottom: 1px solid #241e15; }
+dialog .corner { position: sticky; z-index: 2; top: 0; height: 0; display: flex; justify-content: end; }
+dialog .corner button { flex: none; width: 2.5rem; height: 2.5rem; padding: 0; margin: 0.4rem; border-color: transparent; background: none; color: var(--dim); font-size: 1.7rem; line-height: 1; }
+dialog .corner button:hover { color: #fff; border-color: var(--gold); }
+dialog .art { display: grid; place-items: center; height: 11rem; padding: 0.75rem; background: radial-gradient(closest-side, #262d54, #0c0e1b); }
+dialog .art img { max-width: 100%; height: 100%; object-fit: contain; }
+dialog .body { padding: 0.9rem 1.1rem 1.1rem; display: grid; gap: 1rem; border-top: 1px solid var(--line); }
+#breakdown header { position: sticky; z-index: 1; top: 0; padding: 0.8rem 3.5rem 0.6rem 1.1rem; background: #0c0a08; border-bottom: 1px solid var(--line); }
+#breakdown .body { border: 0; } #breakdown .item small { display: block; color: var(--dim); font-size: 0.9rem; } #breakdown .sum > * { border: 0; padding-block: 0.9rem 0.4rem; color: var(--gold); font-weight: 700; } #breakdown tfoot .sum > * { border-top: 1px solid var(--bronze); }
+dialog .body ul { margin: 0.3rem 0 0; padding: 0; list-style: none; }
+dialog .body li { display: flex; justify-content: space-between; gap: 1rem; padding: 0.25rem 0; border-bottom: 1px solid #241e15; }
 .actions button, .actions .button { display: inline-flex; align-items: center; gap: 0.45rem; } .actions .icon { color: var(--gold); }
 .tabs a, .inner-tabs a { display: flex; align-items: center; } .tabs .icon { margin-right: 0.45rem; color: var(--gold); stroke-width: 2.6; }
 .actions { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
@@ -155,6 +157,7 @@ main { flex: 1; padding-bottom: 3rem; }
 .banner .net { font-family: var(--caps); font-size: 2.1rem; line-height: 1.1; }
 .banner .flow { width: 100%; grid-template-columns: 3.4rem minmax(0, 1fr) 3.9rem; gap: 0.5rem; text-align: left; }
 .banner .gifts { margin-top: 0.35rem; } .banner .gifts .cells { justify-content: center; margin-top: 0.25rem; }
+.banner .actions { margin-top: 0.4rem; }
 .banner small { color: var(--dim); font-size: 0.95rem; }
 .chart svg { display: block; width: 100%; height: 15rem; overflow: visible; }
 .chart text { fill: var(--dim); font-size: 14px; }
@@ -275,5 +278,6 @@ footer { padding-block: 1.25rem 2rem; color: var(--dim); font-size: 0.97rem; dis
   .haul .cell { width: 2.7rem; }
   .grid .qty { font-size: 0.72rem; left: 1px; }
   .shelves .tile { width: 5.4rem; }
+  #breakdown .body { padding-inline: 0.5rem; font-size: 0.95rem; } #breakdown :is(th, td) { padding-inline: 0.25rem; } #breakdown .item { gap: 0.45rem; overflow-wrap: anywhere; } #breakdown .cell { width: 2.1rem; }
   .wide-only { display: none; }
 }

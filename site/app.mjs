@@ -1,6 +1,6 @@
 import {
   bestGemLevel, collection, contributions, createCatalog, gemInfo, gemRequirement, netByName, parseCopiedItem, parseLog, replay, sessions, tabLayout, worthSeries,
-} from './model.mjs?v=0.5.8';
+} from './model.mjs?v=0.5.9';
 
 const $ = id => document.getElementById(id);
 const DATA_POLL = 60_000;
@@ -39,6 +39,7 @@ const icons = {
   chest: 'M4 10a5 5 0 0 1 5-5h6a5 5 0 0 1 5 5v9H4zM4 12h6M14 12h6M10 10h4v5h-4z',
   history: 'M3.5 12a8.5 8.5 0 1 0 2.6-6.1L3.5 8.4M3.5 3.8v4.6h4.6M12 7.5V12l3 2',
   chart: 'M3 21h18M6 17v-5M12 17V4M18 17V9',
+  list: 'M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01',
 };
 const icon = name => svg('svg', { class: 'icon', viewBox: '0 0 24 24', 'aria-hidden': 'true' }, svg('path', { d: icons[name] }));
 
@@ -231,6 +232,8 @@ function trendText(value) {
   return h('span', { class: value > 0 ? 'up' : 'down' }, `${value > 0 ? '▲' : '▼'} ${Math.abs(Math.round(value))}%`);
 }
 
+const closeButton = dialog => h('div', { class: 'corner' }, h('button', { type: 'button', 'aria-label': 'Close', onclick: () => dialog.close() }, '×'));
+
 function openDetail(name) {
   hideTip();
   const item = app.catalog.item(name);
@@ -243,7 +246,7 @@ function openDetail(name) {
   label();
   const dialog = $('detail');
   dialog.replaceChildren(
-    h('div', { class: 'corner' }, h('button', { type: 'button', 'aria-label': 'Close', onclick: () => dialog.close() }, '×')),
+    closeButton(dialog),
     item.icon ? h('div', { class: 'art' }, picture(item)) : '',
     card(name),
     h('div', { class: 'body' },
@@ -253,14 +256,15 @@ function openDetail(name) {
         item.page && h('a', { class: 'button', href: item.page, target: '_blank', rel: 'noopener noreferrer', title: 'Open this item on poe.ninja' }, 'Price', icon('out')),
         h('a', { class: 'button', title: 'Open this item on PoE2DB', href: `https://poe2db.tw/us/${encodeURIComponent(item.title.replace(/ \(.*\)$/, '').replaceAll(' ', '_'))}`, target: '_blank', rel: 'noopener noreferrer' }, 'PoE2DB', icon('out'))),
       held.length > 0 && h('div', null, h('h3', null, 'Where it is'), h('ul', null, held.slice(0, 12).map(slot => h('li', null,
-        h('button', { type: 'button', class: 'linkish', onclick: () => { dialog.close(); ui.stashFilter = item.title; go({ view: 'stash', tab: slot.tab }); } }, `${slot.tab}${slot.qty > 1 ? ` ×${count(slot.qty)}` : ''}`),
+        h('button', { type: 'button', class: 'linkish', onclick: () => { dialog.close(); $('breakdown').close(); ui.stashFilter = item.title; go({ view: 'stash', tab: slot.tab }); } }, `${slot.tab}${slot.qty > 1 ? ` ×${count(slot.qty)}` : ''}`),
         h('span', { class: 'quiet' }, `from ${shortName(slot.by)}, ${moment(slot.since)}`))))),
       past.length > 0 && h('details', null, h('summary', null, `History (${plural(past.length, 'movement')})`), h('ul', null, past.slice(0, 40).map(event => h('li', null,
         h('span', null, `${shortName(event.who)} ${describeChange(event)}`), h('span', { class: 'quiet' }, moment(event.time))))))));
   dialog.showModal();
   dialog.scrollTop = 0;
 }
-$('detail').addEventListener('click', event => event.target === $('detail') && $('detail').close());
+// A click outside a window closes it.
+for (const dialog of document.querySelectorAll('dialog')) dialog.addEventListener('click', event => event.target === dialog && dialog.close());
 
 function describeChange(event) {
   if (!event.known && event.action === 'modified') return `changed ${event.tab} to ${count(event.qty)}`;
@@ -736,13 +740,50 @@ const net = value => h('span', { class: value > 0 ? 'up' : value < 0 ? 'down' : 
 const flow = (label, part, value, color) => h('div', { class: 'flow' }, h('span', null, label),
   h('i', { vars: { '--part': percent(part), '--fill': color } }), h('span', { class: 'num' }, worth(value)));
 
-// How many items moved each way. A stack of 10 counts as 10.
+// A stack of 10 counts as 10 items.
+const pieceCount = items => [...items.values()].reduce((sum, delta) => sum + Math.abs(delta), 0);
 const pieces = row => {
-  const total = items => [...items.values()].reduce((sum, delta) => sum + Math.abs(delta), 0);
-  const [added, taken] = [total(row.added), total(row.taken)];
+  const [added, taken] = [pieceCount(row.added), pieceCount(row.taken)];
   return h('div', { class: 'flow pieces' }, h('span', null, 'Items'), h('span', { class: 'num' },
     added > 0 && h('span', { class: 'up' }, `+${count(added)}`), added > 0 && taken > 0 && ' ', taken > 0 && h('span', { class: 'down' }, `−${count(taken)}`)));
 };
+
+function periodText() {
+  if (ui.period !== 'custom') return periods[ui.period][0];
+  const [from, to] = periodRange();
+  const date = time => new Date(time).toLocaleDateString(undefined, { dateStyle: 'medium' });
+  const [first, last] = [Number.isFinite(from) && date(from), Number.isFinite(to) && date(to - 1)];
+  if (first && last) return first === last ? first : `${first} to ${last}`;
+  return first ? `Since ${first}` : last ? `Until ${last}` : 'All time';
+}
+
+// Everything one member put in and took out, one line for each kind of item.
+function openBreakdown(row, group = '') {
+  hideTip();
+  const { catalog } = app;
+  const part = (label, items, total) => items.size > 0 && h('tbody', null,
+    h('tr', { class: 'sum' }, h('th', { scope: 'rowgroup' }, label), h('td', { class: 'r num' }, count(pieceCount(items))), h('td'), h('td', { class: 'r num' }, catalog.exalted !== null && worth(total))),
+    [...items].map(([name, delta]) => ({ name, item: catalog.item(name), qty: Math.abs(delta), worth: Math.abs(catalog.value(name, delta)) }))
+      .sort((a, b) => b.worth - a.worth || b.qty - a.qty)
+      .map(({ name, item, qty, worth: value }) => h('tr', null,
+        h('td', null, h('button', { type: 'button', class: 'linkish item', onclick: () => openDetail(name) },
+          h('span', { class: `cell ${item.rarity}` }, picture(item)), h('span', null, h('span', { class: `name-${item.rarity}` }, item.title), item.base && h('small', null, item.base)))),
+        h('td', { class: 'r' }, count(qty)),
+        item.price === null ? h('td', { class: 'r quiet', colspan: 2 }, 'no known price')
+          : [h('td', { class: 'r quiet' }, money(item.price)), h('td', { class: 'r num' }, money(value))])));
+  const dialog = $('breakdown');
+  dialog.replaceChildren(closeButton(dialog),
+    h('header', null, h('h2', null, person(row.who)),
+      h('p', { class: 'quiet' }, [periodText(), group, catalog.exalted === null ? 'prices could not be loaded' : 'at today’s prices'].filter(Boolean).join(', '))),
+    h('div', { class: 'body' }, h('table', { class: 'rows' },
+      h('thead', null, h('tr', null, h('th', null, 'Item'), h('th', { class: 'r' }, 'Amount'), h('th', { class: 'r' }, 'Each'), h('th', { class: 'r' }, 'Total'))),
+      part('Put in', row.added, row.in), part('Taken out', row.taken, row.out),
+      catalog.exalted !== null && h('tfoot', null, h('tr', { class: 'sum' }, h('th', { colspan: 3 }, 'Difference'), h('td', { class: 'r num' }, net(row.in - row.out)))))));
+  dialog.showModal();
+  dialog.scrollTop = 0;
+}
+const breakdownButton = (row, group) => h('div', { class: 'actions' },
+  h('button', { type: 'button', 'aria-label': `Item breakdown for ${shortName(row.who)}`, onclick: () => openBreakdown(row, group) }, icon('list'), 'Item breakdown'));
 
 // The front page's row of banners, one for each member, best first.
 function honours() {
@@ -767,6 +808,7 @@ function honours() {
         ],
         best.length > 0 && h('div', { class: 'gifts' }, h('p', { class: 'quiet' }, best.length > 1 ? 'Best gifts' : 'Best gift'),
           h('div', { class: 'cells' }, best.map(name => cell(name, { qty: row.added.get(name), signed: true })))),
+        breakdownButton(row),
         h('small', null, `Last here ${ago(member.last)}`));
     })) : h('p', { class: 'quiet' }, 'Nobody moved anything in this period.'),
     rows.length > 8 ? h('p', { class: 'quiet' }, `${plural(rows.length - 8, 'more member')} in the full breakdown`) : '');
@@ -803,7 +845,7 @@ function contributionsView() {
     results.replaceChildren(...rows.map(row => h('section', { class: 'panel member' },
       h('div', { class: 'head' }, h('h3', null, person(row.who)),
         h('p', null, h('span', { class: 'num' }, net(row.in - row.out)), h('span', { class: 'quiet' }, ` over ${plural(row.visits, 'visit')}`))),
-      flow('Put in', row.in / most, row.in, 'var(--up)'), flow('Taken out', row.out / most, row.out, 'var(--down)'), pieces(row),
+      flow('Put in', row.in / most, row.in, 'var(--up)'), flow('Taken out', row.out / most, row.out, 'var(--down)'), pieces(row), breakdownButton(row, ui.money),
       list('Items put in', row.added), list('Items taken out', row.taken))),
     rows.length ? '' : h('section', { class: 'panel' }, 'Nothing like that moved in this period.'));
   };
@@ -911,7 +953,7 @@ document.addEventListener('paste', event => {
   if (checkCopied(event.clipboardData.getData('text'))) event.preventDefault();
 });
 document.addEventListener('keydown', event => {
-  if (event.key === '/' && !event.target.matches('input, select, textarea') && !$('detail').open) {
+  if (event.key === '/' && !event.target.matches('input, select, textarea') && !document.querySelector('dialog[open]')) {
     event.preventDefault();
     find.focus();
   }
