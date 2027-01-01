@@ -279,6 +279,8 @@ def sync(root, *, publish=False, publish_only=False, unattended=False):
         config, entries = load_archive(config_path, raw_directory, rebuild_empty=not publish_only)
         config = migrate_export_files(config_path, csv_path, config)
         if publish_only:
+            if unattended:
+                print(f"{SYNC_COUNT_PREFIX}0", flush=True)
             publish_dashboard(root)
             return 0, False
         if entries:
@@ -291,6 +293,8 @@ def sync(root, *, publish=False, publish_only=False, unattended=False):
         new_entries = fetch_with_session(str(config["guild_id"]), now, entries, unattended=unattended)
         save_archive(config_path, raw_directory, csv_path, config, entries, new_entries)
         load_archive(config_path, raw_directory)
+        if unattended:
+            print(f"{SYNC_COUNT_PREFIX}{len(new_entries)}", flush=True)
         print(f"Saved {len(new_entries):,} new movements. CSV contains {len(entries) + len(new_entries):,} rows.")
         print(csv_path, flush=True)
         if publish:
@@ -305,8 +309,8 @@ def main():
     options = sys.argv[1:]
     unattended = "--unattended" in options
     try:
-        count, updated = sync(ROOT, publish="--publish" in options, publish_only="--publish-only" in options,
-                              unattended=unattended)
+        _, updated = sync(ROOT, publish="--publish" in options, publish_only="--publish-only" in options,
+                          unattended=unattended)
     except SanityError as error:
         print(f"SANITY CHECK FAILED: {error}", file=sys.stderr)
         print("Fix the issue, or delete exported/raw/ and rerun to fetch the last year.", file=sys.stderr)
@@ -320,8 +324,6 @@ def main():
     except KeyboardInterrupt:
         print("\nSync cancelled.", file=sys.stderr)
         return ExportResult.CANCELLED
-    if unattended:
-        print(f"{SYNC_COUNT_PREFIX}{count}", flush=True)
     return ExportResult.UPDATED if unattended and updated else ExportResult.UNCHANGED
 
 

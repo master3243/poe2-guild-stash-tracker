@@ -4,6 +4,7 @@ import math
 import msvcrt
 import os
 import random
+import shutil
 import subprocess
 import sys
 import time
@@ -43,13 +44,23 @@ def next_delay(minutes):
     return delay
 
 
-def wait_for_poll(deadline):
+def wait_for_poll(deadline, line):
     interactive = sys.stdin.isatty()
-    while (remaining := deadline - time.monotonic()) > 0:
+    previous = None
+    while True:
+        remaining = max(0, deadline - time.monotonic())
+        seconds = math.ceil(remaining)
+        if line.live and seconds != previous:
+            hours, tail = divmod(seconds, 3600)
+            minutes, second = divmod(tail, 60)
+            line.write(f"Next sync in {hours:02d}:{minutes:02d}:{second:02d} | Enter to sync now")
+            previous = seconds
+        if remaining == 0:
+            return False
         if interactive and msvcrt.kbhit() and msvcrt.getwch() == "\r":
             return True
-        time.sleep(min(remaining, 0.2) if interactive else remaining)
-    return False
+        tick = 0.2 if interactive else 1 if line.live else remaining
+        time.sleep(min(remaining, tick))
 
 
 def format_delay(seconds):
@@ -62,30 +73,65 @@ def format_delay(seconds):
     return " ".join(parts[:2]) or "0s"
 
 
-def run_export(root):
-    process = subprocess.run(
+class ConsoleLine:
+    def __init__(self):
+        self.live = sys.stdout.isatty()
+        self.width = 0
+
+    def write(self, text, *, final=False):
+        if not self.live and not final:
+            return
+        if self.live:
+            if not final:
+                text = text[:max(1, shutil.get_terminal_size().columns - 1)]
+            padding = " " * max(0, self.width - len(text))
+            print(f"\r{text}{padding}", end="\n" if final else "", flush=True)
+            self.width = 0 if final else len(text)
+        else:
+            print(text, flush=True)
+
+    def clear(self):
+        if self.live and self.width:
+            print("\r" + " " * self.width + "\r", end="", flush=True)
+            self.width = 0
+
+
+def run_export(root, progress):
+    lines = []
+    count = None
+    with subprocess.Popen(
         ["cmd.exe", "/d", "/c", "export.cmd", "--unattended"],
         cwd=root, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-        env={**os.environ, "PYTHONIOENCODING": "utf-8"}, encoding="utf-8", errors="replace",
-        check=False,
-    )
-    lines = process.stdout.splitlines()
-    result = process.returncode
-    if result in (ExportResult.UNCHANGED, ExportResult.UPDATED):
-        for line in reversed(lines):
+        env={**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1"},
+        encoding="utf-8", errors="replace",
+    ) as process:
+        for raw in process.stdout:
+            line = raw.rstrip()
+            lines.append(line)
             if line.startswith(SYNC_COUNT_PREFIX):
-                count = line.removeprefix(SYNC_COUNT_PREFIX)
-                if count.isdecimal():
-                    return result, int(count), ""
-                break
+                value = line.removeprefix(SYNC_COUNT_PREFIX)
+                if value.isdecimal():
+                    count = int(value)
+                    progress("Checking publication", count)
+            elif line.startswith("Page "):
+                progress(f"Fetching {line.split(':', 1)[0].lower()}", count)
+            elif line.startswith("Waiting for GitHub Pages"):
+                progress("Waiting for GitHub Pages", count)
+            elif line.startswith("Retrying in "):
+                progress(line, count)
+        result = process.wait()
+
+    if result in (ExportResult.UNCHANGED, ExportResult.UPDATED):
+        if count is not None:
+            return result, count, ""
         return ExportResult.FAILED, None, "Exporter did not report its movement count."
     if result == ExportResult.CANCELLED:
-        return result, None, "Cancelled"
+        return result, count, "Cancelled"
 
     prefixes = ("SANITY CHECK FAILED:", "Cookie required:", "Publish failed:", "Sync failed:")
     details = next((line.strip() for prefix in prefixes for line in reversed(lines) if line.startswith(prefix)),
                    lines[-1].strip() if lines else f"Exporter exited with code {result}.")
-    return result, None, details
+    return result, count, details
 
 
 def warn(message):
@@ -100,11 +146,23 @@ def monitor_exports(root):
         last_change = time.monotonic()
         deadline = last_change
         manual = False
+        line = ConsoleLine()
         while True:
             started = datetime.now()
             mode = "Manual" if manual else "Auto"
             prefix = f"{started:%Y-%m-%d %H:%M:%S} | {mode}"
-            result, count, details = run_export(root)
+            def update(status, count=None, *, final=False):
+                count_label = count if count is not None else "?"
+                line.write(f"{count_label} new movements | {prefix} | {status}", final=final)
+
+            update("Checking stash")
+            try:
+                result, count, details = run_export(root, update)
+            except KeyboardInterrupt:
+                update("Cancelled | Stopped", final=True)
+                return 0
+            except OSError as error:
+                result, count, details = ExportResult.FAILED, None, str(error)
 
             # Enter pressed during an in-flight export is covered by that export.
             if sys.stdin.isatty():
@@ -112,7 +170,7 @@ def monitor_exports(root):
                     msvcrt.getwch()
 
             if result not in (ExportResult.UNCHANGED, ExportResult.UPDATED):
-                print(f"? new movements | {prefix} | {details} | Stopped", flush=True)
+                update(f"{details} | Stopped", count, final=True)
                 if result == ExportResult.CANCELLED:
                     return 0
                 warn(STOP_MESSAGES.get(result, "The export failed. See the console for details, then restart."))
@@ -128,8 +186,12 @@ def monitor_exports(root):
 
             status = "Published" if updated else "No changes"
             remaining = format_delay(deadline - time.monotonic())
-            print(f"{count} new movements | {prefix} | {status} | Next sync in {remaining}", flush=True)
-            manual = wait_for_poll(deadline)
+            update(f"{status} | Next sync in {remaining}", count, final=True)
+            try:
+                manual = wait_for_poll(deadline, line)
+            except KeyboardInterrupt:
+                line.clear()
+                return 0
 
 
 def main():
