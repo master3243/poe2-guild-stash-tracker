@@ -1,6 +1,6 @@
 import {
-  bestGemLevel, collection, createCatalog, gemInfo, gemRequirement, netByName, parseCopiedItem, parseLog, replay, sessions, tabLayout, worthSeries,
-} from './model.mjs?v=0.4.1';
+  bestGemLevel, collection, contributions, createCatalog, gemInfo, gemRequirement, netByName, parseCopiedItem, parseLog, replay, sessions, tabLayout, worthSeries,
+} from './model.mjs?v=0.5.0';
 
 const $ = id => document.getElementById(id);
 const DATA_POLL = 60_000;
@@ -134,7 +134,7 @@ async function copy(text, message) {
 const app = { key: null, digest: null, market: null, catalog: createCatalog(null), log: [], events: [], slots: [], since: null };
 const ui = {
   tab: null, stashFilter: '', show: 'missing', kind: '', sort: 'price', limit: 60, level: Number(store.get('level')) || 30,
-  who: '', where: '', direction: '', feedFilter: '', feedLimit: 20,
+  who: '', where: '', direction: '', feedFilter: '', feedLimit: 20, period: 'all', money: '',
 };
 const watched = new Set(store.json('watch', []));
 let me = store.get('me') ?? '';
@@ -291,6 +291,16 @@ function crest(who) {
 }
 const person = who => h('span', { class: 'who', title: who }, crest(who), shortName(who), who === me && ' (you)');
 
+// A row of items that opens in place to show the rest.
+function strip(items, max) {
+  const box = h('div', { class: 'cells' });
+  const draw = open => box.replaceChildren(...(open ? items : items.slice(0, max)).map(item => cell(item.name, { qty: item.delta, signed: true })),
+    items.length > max ? h('button', { type: 'button', class: 'more', 'aria-expanded': String(open), onclick: () => { draw(!open); box.querySelector('.more').focus({ preventScroll: true }); } },
+      open ? 'Show fewer' : `and ${count(items.length - max)} more`) : '');
+  draw(false);
+  return box;
+}
+
 function haul(session, { max = 12, expand = false } = {}) {
   const items = [...session.net].map(([name, delta]) => ({ name, delta, worth: app.catalog.value(name, delta) }))
     .sort((a, b) => Math.abs(b.worth) - Math.abs(a.worth));
@@ -299,13 +309,11 @@ function haul(session, { max = 12, expand = false } = {}) {
   const sum = list => plural(list.reduce((total, item) => total + Math.abs(item.delta), 0), 'item');
   const worth = items.reduce((total, item) => total + item.worth, 0);
   const actions = [added.length && `added ${sum(added)}`, taken.length && `took ${sum(taken)}`].filter(Boolean).join(' and ') || (session.events.some(event => !event.known) ? 'changed stacks' : 'tidied up');
-  const shown = items.slice(0, max);
   return h('article', { class: `haul${fresh(session.end) && session.who !== me ? ' new' : ''}` },
     h('div', { class: 'line' },
       h('p', null, person(session.who), ` ${actions} in ${[...session.tabs].join(', ')}`),
       h('p', { class: 'quiet' }, worth !== 0 && h('span', { class: `num ${worth > 0 ? 'up' : 'down'}` }, money(worth, true)), ' ', h('time', { title: new Date(session.end).toLocaleString() }, ago(session.end)))),
-    shown.length > 0 && h('div', { class: 'cells' }, shown.map(item => cell(item.name, { qty: item.delta, signed: true })),
-      items.length > max && h('span', { class: 'more' }, `and ${items.length - max} more`)),
+    items.length > 0 && strip(items, max),
     expand && h('details', null, h('summary', null, `Every movement (${count(session.events.length)})`),
       h('div', { class: 'scroll' }, h('table', { class: 'rows' }, h('tbody', null, [...session.events].reverse().map(event => h('tr', null,
         h('td', { class: 'quiet' }, clock(event.time)), h('td', null, event.action), h('td', null, event.tab),
@@ -377,7 +385,7 @@ function overview() {
           ] : h('p', { class: 'quiet' }, 'The unique list could not be loaded.')),
         watchPanel(),
         h('section', { class: 'panel' },
-          h('h2', null, 'Members'),
+          h('div', { class: 'head' }, h('h2', null, 'Members'), h('a', { href: link({ view: 'contributions' }) }, 'Contributions')),
           priced && h('p', { class: 'quiet' }, 'Value added minus value taken, at today’s prices'),
           h('ul', { class: 'bars' }, members.map(member => h('li', null, h('button', { type: 'button', class: 'bar-row', onclick: () => { ui.who = member.who; go({ view: 'activity' }); } },
             h('div', { class: 'line' }, person(member.who), h('span', { class: 'num' }, priced ? money(member.worth) : '')),
@@ -666,6 +674,48 @@ function activity() {
       select('Tab', ui.where, [['', 'All tabs'], ...app.tabs.map(tab => [tab.name, tab.name])], value => set('where', value)), direction), list);
 }
 
+/* ---------- Contributions ---------- */
+
+const periods = { day: ['24 hours', 1], week: ['7 days', 7], month: ['30 days', 30], all: ['All time', Infinity] };
+
+function contributionsView() {
+  const { catalog } = app;
+  if (catalog.exalted === null) return h('section', { class: 'panel' }, h('h2', null, 'Contributions'), h('p', null, 'This needs prices, and they could not be loaded. Try again later.'));
+  const from = Date.now() - periods[ui.period][1] * 86_400_000;
+  const visits = sessions(app.events.filter(event => event.time >= from));
+  const rows = contributions(visits, catalog.value, name => !ui.money || catalog.item(name).group === ui.money)
+    .filter(row => row.added.size || row.taken.size);
+  const sum = side => rows.reduce((total, row) => total + row[side], 0);
+  const most = Math.max(...rows.flatMap(row => [row.in, row.out]), 1e-9);
+  const groups = [...new Set(app.events.map(event => catalog.item(event.name).group))].sort();
+  const set = (name, value) => { ui[name] = value; render(); };
+  // "under 0.1" would be misleading when nothing moved at all.
+  const worth = value => (value ? money(value) : '0');
+  const net = value => h('span', { class: value > 0 ? 'up' : value < 0 ? 'down' : 'quiet' }, value ? money(value, true) : '0');
+  const list = (label, items) => items.size > 0 && h('div', null, h('p', { class: 'quiet' }, label),
+    strip([...items].map(([name, delta]) => ({ name, delta })).sort((a, b) => Math.abs(catalog.value(b.name, b.delta)) - Math.abs(catalog.value(a.name, a.delta))), 16));
+  const flow = (label, value, color) => h('div', { class: 'flow' }, h('span', null, label),
+    h('i', { vars: { '--part': percent(value / most), '--fill': color } }), h('span', { class: 'num' }, worth(value)));
+
+  return h('div', { class: 'view' },
+    h('section', { class: 'panel' },
+      h('div', { class: 'head' }, h('h2', null, 'Contributions'), h('p', { class: 'quiet' }, 'At today’s prices. Items without a price count as nothing.')),
+      h('div', { class: 'filters' },
+        segments('Period', ui.period, Object.entries(periods).map(([id, [label]]) => [id, label]), value => set('period', value)),
+        select('Count', ui.money, [['', 'Everything'], ...groups.map(group => [group, group])], value => set('money', value))),
+      h('dl', { class: 'totals' },
+        h('div', null, h('dt', null, 'Put in'), h('dd', null, worth(sum('in')))),
+        h('div', null, h('dt', null, 'Taken out'), h('dd', null, worth(sum('out')))),
+        h('div', null, h('dt', null, 'Difference'), h('dd', null, net(sum('in') - sum('out')))))),
+    rows.map(row => h('section', { class: 'panel member' },
+      h('div', { class: 'head' }, h('h3', null, person(row.who)),
+        h('p', null, h('span', { class: 'num' }, net(row.in - row.out)), h('span', { class: 'quiet' }, ` over ${plural(row.visits, 'visit')}`))),
+      flow('Put in', row.in, 'var(--up)'), flow('Taken out', row.out, 'var(--down)'),
+      list('Items put in', row.added), list('Items taken out', row.taken))),
+    !rows.length && h('section', { class: 'panel' }, 'Nothing like that moved in this period.'),
+    h('p', { class: 'quiet' }, 'Each visit is added up before counting, so moving items around doesn’t count. Taking something and returning it on a later visit counts on both sides.'));
+}
+
 /* ---------- Finder ---------- */
 
 const find = $('find');
@@ -766,7 +816,7 @@ document.addEventListener('keydown', event => {
 
 /* ---------- Routing. The hash never reaches the server. ---------- */
 
-const views = { overview: ['Overview', overview], stash: ['Stash', stash], uniques: ['Uniques', uniques], gear: ['Gear up', gear], activity: ['Activity', activity] };
+const views = { overview: ['Overview', overview], stash: ['Stash', stash], uniques: ['Uniques', uniques], gear: ['Gear up', gear], activity: ['Activity', activity], contributions: ['Contributions', contributionsView] };
 const hash = () => new URLSearchParams(location.hash.slice(1));
 const link = params => `#${new URLSearchParams(params)}`;
 const go = params => {
@@ -780,6 +830,10 @@ function render() {
   const view = currentView();
   const nav = document.querySelector('.tabs');
   nav.replaceChildren(...Object.entries(views).map(([id, [label]]) => h('a', { href: link({ view: id }), 'aria-current': id === view && 'page' }, label)));
+  // On a phone the tabs scroll sideways; keep the open one in sight.
+  const tab = nav.querySelector('[aria-current]').getBoundingClientRect();
+  const row = nav.getBoundingClientRect();
+  nav.scrollLeft += tab.left + tab.width / 2 - row.left - row.width / 2;
   const focused = document.activeElement?.id;
   const caret = document.activeElement?.selectionStart;
   $('main').replaceChildren(views[view][1]());

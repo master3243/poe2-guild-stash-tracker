@@ -115,6 +115,24 @@ export function netByName(events) {
   return net;
 }
 
+// What each member put in and took out. Each visit is netted first, so moving
+// an item around doesn't count as both.
+export function contributions(visits, value, counts = () => true) {
+  const members = new Map();
+  for (const visit of visits) {
+    const row = members.get(visit.who) ?? { who: visit.who, in: 0, out: 0, added: new Map(), taken: new Map(), visits: 0 };
+    members.set(visit.who, row);
+    row.visits++;
+    for (const [name, delta] of visit.net) {
+      if (!counts(name)) continue;
+      const side = delta > 0 ? 'added' : 'taken';
+      row[side].set(name, (row[side].get(name) ?? 0) + delta);
+      row[delta > 0 ? 'in' : 'out'] += Math.abs(value(name, delta));
+    }
+  }
+  return [...members.values()].sort((a, b) => b.in - b.out - (a.in - a.out));
+}
+
 const gemPattern = /^Uncut (Skill|Spirit|Support) Gem \(Level (\d+)\)$/;
 export function gemInfo(name) {
   const match = gemPattern.exec(name);

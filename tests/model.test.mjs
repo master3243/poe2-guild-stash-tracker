@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { bestGemLevel, collection, createCatalog, netByName, parseCopiedItem, parseLog, parseStack, replay, sessions, tabLayout, worthSeries } from '../site/model.mjs';
+import { bestGemLevel, collection, contributions, createCatalog, netByName, parseCopiedItem, parseLog, parseStack, replay, sessions, tabLayout, worthSeries } from '../site/model.mjs';
 
 const head = '\uFEFFDate,Id,League,Account,Action,Stash,Item,X,Y\r\n';
 let nextId = 10;
@@ -56,6 +56,20 @@ test('moving an item keeps the first owner and nets to nothing', () => {
   const [latest] = sessions(events);
   assert.equal(latest.who, 'b');
   assert.equal(latest.net.size, 0);
+});
+
+test('contributions split what came in from what went out', () => {
+  const { events } = replay(read(
+    row(0, 'a', 'added', 'T', '5× Divine Orb'),
+    row(1, 'a', 'removed', 'T', '5× Divine Orb'), row(2, 'a', 'added', 'T', '5× Divine Orb', 2),
+    row(60, 'a', 'modified', 'T', '3× Divine Orb', 2), row(61, 'b', 'added', 'T', '50× Exalted Orb', 3)));
+  const { value } = createCatalog(market);
+  const [a, b] = contributions(sessions(events), value);
+  assert.deepEqual([a.who, a.in, a.out, a.visits], ['a', 5, 2, 2]);
+  assert.deepEqual([b.who, b.in, b.out], ['b', 0.5, 0]);
+  assert.deepEqual([...a.taken], [['Divine Orb', -2]]);
+  const onlyExalted = contributions(sessions(events), value, name => name === 'Exalted Orb');
+  assert.deepEqual(onlyExalted.map(row => [row.who, row.in, row.out]), [['b', 0.5, 0], ['a', 0, 0]]);
 });
 
 test('a long break starts a new session', () => {
