@@ -1,6 +1,6 @@
 import {
   bestGemLevel, classWeapons, collection, contributions, createCatalog, gearGroup, gemInfo, gemRequirement, netByName, ownership, parseCopiedItem, parseStash, replay, sessions, suits, tabLayout,
-} from './model.mjs?v=0.5.45';
+} from './model.mjs?v=0.5.46';
 
 const $ = id => document.getElementById(id);
 const DATA_POLL = 60_000;
@@ -208,13 +208,41 @@ function recompute() {
   });
 }
 
-// "New" means since the last visit, where a visit ends after half an hour away.
+// Things count as new since the last time here, which ends after half an hour away.
 function trackVisit() {
   const newest = app.events.at(-1)?.time ?? 0;
   const seen = store.json('seen', null);
   if (app.since === null && seen) app.since = Date.now() - seen.at > VISIT_GAP ? seen.newest : seen.base;
   store.set('seen', JSON.stringify({ base: app.since ?? newest, newest, at: Date.now() }));
 }
+
+// A visit in the activity stops being new once it has been looked at: opened, or
+// on the screen for a moment while somebody is there. Its label stays until the
+// next time it is drawn. What has been looked at is kept by log entry, so a
+// visit that goes on afterwards is new again.
+const read = new Set(store.json('read', []));
+const unread = session => session.who !== me && session.events.some(event => fresh(event.time) && !read.has(event.id));
+function markRead(events) {
+  // Another browser tab may have added some.
+  for (const id of [...store.json('read', []), ...events.map(event => event.id)]) read.add(id);
+  store.set('read', JSON.stringify(app.events.filter(event => fresh(event.time) && read.has(event.id)).map(event => event.id)));
+}
+// The heading line of each new card on the page, and for how long it has been in sight.
+const waiting = new Map();
+const viewer = new IntersectionObserver(entries => {
+  for (const { target, isIntersecting } of entries) if (waiting.has(target)) Object.assign(waiting.get(target), { shown: isIntersecting, ticks: 0 });
+}, { threshold: 0.6 });
+setInterval(() => {
+  const here = !document.hidden && Date.now() - touched < IDLE;
+  const looked = [];
+  for (const [line, card] of waiting) {
+    if (line.isConnected && !(here && card.shown && ++card.ticks > 1)) continue;
+    if (line.isConnected) looked.push(...card.events);
+    viewer.unobserve(line);
+    waiting.delete(line);
+  }
+  if (looked.length) markRead(looked);
+}, 700);
 
 /* ---------- Items ---------- */
 
@@ -419,7 +447,7 @@ function haul(session, { max = 12, glow, opened = false } = {}) {
   const sorted = net => [...net].sort((a, b) => value(b) - value(a));
   const cells = net => strip(net.map(([name, delta]) => ({ name, delta })), max);
   const items = sorted(session.net);
-  const isNew = fresh(session.end) && session.who !== me;
+  const isNew = unread(session);
   const id = `${session.who} ${session.start}`;
   const details = () => h('div', { class: 'extra' },
     [...session.tabs].map(tab => {
@@ -443,15 +471,20 @@ function haul(session, { max = 12, glow, opened = false } = {}) {
     if (!arrow.contains(event.target) && event.target.closest('button, a, .extra')) return;
     open = !open;
     if (!opened) openVisits[open ? 'add' : 'delete'](id);
+    if (isNew) markRead(session.events);
     draw();
   } },
     h('div', { class: 'line' },
-      h('p', null, person(session.who), isNew && h('span', { class: 'new-tag', title: 'Since your last visit' }, 'New')),
+      h('p', null, person(session.who), isNew && h('span', { class: 'new-tag', title: 'You haven’t looked at this yet' }, 'New')),
       h('p', { class: 'bubbles' }, items.length ? bubbles(items, true) : h('span', { class: 'moved when' }, session.events.some(event => !event.known) ? 'changed stacks' : 'tidied up'),
         h('time', { class: 'moved when', title: new Date(session.end).toLocaleString() }, ago(session.end))),
       arrow),
     items.length > 0 && cells(items), extra);
   draw();
+  if (isNew) {
+    waiting.set(card.firstChild, { events: session.events, shown: false, ticks: 0 });
+    viewer.observe(card.firstChild);
+  }
   return card;
 }
 
