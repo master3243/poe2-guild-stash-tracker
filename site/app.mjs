@@ -1,6 +1,6 @@
 import {
   bestGemLevel, classWeapons, collection, contributions, createCatalog, gearGroup, gemInfo, gemRequirement, netByName, ownership, parseCopiedItem, parseStash, replay, sessions, suits, tabLayout,
-} from './model.mjs?v=0.5.42';
+} from './model.mjs?v=0.5.43';
 
 const $ = id => document.getElementById(id);
 const DATA_POLL = 60_000;
@@ -278,7 +278,7 @@ function card(name, delta = 0, lines = Infinity) {
     h('section', null,
       item.price !== null && h('div', { class: 'worth' }, h('span', { class: 'num' }, money(item.price)), ' each', !delta && total > 1 && [', ', money(item.price * total), ` for all ${count(total)}`]),
       delta !== 0 && h('div', null, moved(delta), delta > 0 ? ' put in' : ' taken out', item.price !== null && [', worth ', money(item.price * Math.abs(delta))]),
-      item.price === null && h('div', { class: 'quiet' }, delta ? 'No known price, so it counts as 0' : 'No known price'),
+      item.price === null && h('div', { class: 'quiet' }, 'No known price'),
       item.price !== null && item.thin && h('div', { class: 'quiet' }, 'Rarely traded, so this price is rough'),
       h('div', { class: total && !delta ? 'up' : 'quiet' }, total ? `${count(total)} in the stash${delta ? ' now' : ''}: ${[...new Set(stock.map(slot => slot.tab))].join(', ')}` : 'Not in the stash')),
     giverList(item, stock));
