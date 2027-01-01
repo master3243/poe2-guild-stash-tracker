@@ -1,0 +1,13 @@
+@echo off
+setlocal
+cd /d "%~dp0"
+where py >nul 2>&1
+if errorlevel 1 (
+    python -B "%~dp0src-exporter\sync_guild_stash.py"
+) else (
+    py -3 -B "%~dp0src-exporter\sync_guild_stash.py"
+)
+set "guild_stash_exit=%errorlevel%"
+echo.
+pause
+exit /b %guild_stash_exit%
