@@ -1,6 +1,6 @@
 import {
   bestGemLevel, classWeapons, collection, contributions, createCatalog, gearGroup, gemInfo, gemRequirement, netByName, ownership, parseCopiedItem, parseStash, replay, sessions, suits, tabLayout,
-} from './model.mjs?v=0.5.34';
+} from './model.mjs?v=0.5.35';
 
 const $ = id => document.getElementById(id);
 const DATA_POLL = 60_000;
@@ -152,7 +152,7 @@ async function copy(text, message) {
 const app = { key: null, digest: null, market: null, catalog: createCatalog(null), log: [], events: [], slots: [], since: null, guildMotto: '' };
 const ui = {
   tab: null, stashFilter: '', show: 'missing', kind: '', role: store.get('class') ?? '', sort: 'price', limit: 60, stashKind: '', stashSort: 'dear', level: Number(store.get('level')) || 30,
-  who: '', where: '', direction: '', feedFilter: '', feedLimit: 20, period: 'all', from: '', to: '', money: '',
+  who: '', where: '', direction: '', feedFilter: '', feedLimit: 20, period: 'last', days: 1, hours: 0, from: '', to: '', recentLimit: 5, recentNewer: false, money: '',
 };
 const watched = new Set(store.json('watch', []));
 let me = store.get('me') ?? '';
@@ -377,7 +377,7 @@ function strip(items, max) {
   return box;
 }
 
-function haul(session, { max = 12, expand = false } = {}) {
+function haul(session, { max = 12, expand = false, glow } = {}) {
   const items = [...session.net].map(([name, delta]) => ({ name, delta, worth: app.catalog.value(name, delta) }))
     .sort((a, b) => Math.abs(b.worth) - Math.abs(a.worth));
   const sum = sign => items.reduce((total, item) => total + Math.max(0, item.delta * sign), 0);
@@ -387,7 +387,7 @@ function haul(session, { max = 12, expand = false } = {}) {
     ? [added > 0 && moved(added), added > 0 && taken > 0 && ' ', taken > 0 && moved(-taken), added + taken === 1 ? ' item' : ' items']
     : session.events.some(event => !event.known) ? 'changed stacks' : 'tidied up';
   const isNew = fresh(session.end) && session.who !== me;
-  return h('article', { class: `haul${isNew ? ' new' : ''}` },
+  return h('article', { class: `haul${glow ?? isNew ? ' new' : ''}` },
     h('div', { class: 'line' },
       h('p', null, person(session.who), ' ', actions, ` in ${[...session.tabs].join(', ')}`, isNew && h('span', { class: 'new-tag', title: 'Since your last visit' }, 'New')),
       h('p', { class: 'quiet' }, worth !== 0 && h('span', { class: `num ${worth > 0 ? 'up' : 'down'}` }, money(worth, true)), ' ', h('time', { title: new Date(session.end).toLocaleString() }, ago(session.end)))),
@@ -426,6 +426,23 @@ document.addEventListener('pointerdown', event => {
   if (open && !open.contains(event.target)) open.classList.remove('open');
 });
 
+// The latest visits, with the ones in the chosen period lit up. A period that
+// ended a while ago starts the list at its own last visit.
+function recentActivity(redraw) {
+  const [from, to] = periodRange();
+  const inside = session => session.end >= from && session.start < to;
+  const found = app.sessions.filter(inside).length;
+  const start = found && !ui.recentNewer ? app.sessions.findIndex(inside) : 0;
+  const shown = app.sessions.slice(start, start + ui.recentLimit);
+  const left = app.sessions.length - start - shown.length;
+  return [
+    h('p', { class: 'quiet' }, `${periodText()}: ${found ? plural(found, 'visit') : 'no visits'}`),
+    start > 0 ? h('button', { type: 'button', onclick: () => { ui.recentNewer = true; ui.recentLimit += start; redraw(); } }, `Show ${plural(start, 'newer visit')}`) : '',
+    ...shown.map(session => haul(session, { max: 10, glow: inside(session) })),
+    left > 0 ? h('button', { type: 'button', class: 'more', onclick: () => { ui.recentLimit += 10; redraw(); } }, `See more (${count(left)} left)`) : '',
+  ];
+}
+
 function overview() {
   const { catalog, slots, events } = app;
   const priced = catalog.exalted !== null;
@@ -444,7 +461,32 @@ function overview() {
   // One copy of each unique the guild has, best first.
   const pick = order => owned.map(entry => [...entry.held].sort(order)[0]).sort(order).slice(0, 8);
   const row = (label, names) => names.length > 0 && [h('p', { class: 'quiet' }, label), h('div', { class: 'cells one-row' }, names.map(name => cell(name)))];
-  const grown = app.since === null ? 0 : app.worth - (app.series.findLast(point => point.time <= app.since)?.worth ?? app.worth);
+
+  // One period for the chart, the contributions and the activity. Each picker
+  // calls change(), and every part redraws itself, except the picker in use.
+  const parts = [];
+  const change = picker => { ui.recentNewer = false; parts.forEach(draw => draw(picker)); };
+  const chart = h('div');
+  const grown = h('div', { class: 'grown' });
+  const drawChart = () => {
+    const points = pointsIn(periodRange());
+    const open = chart.querySelector('details')?.open;
+    chart.replaceChildren(points.length > 1 ? worthChart(points) : h('p', { class: 'quiet' }, 'Nothing was recorded in this period.'));
+    if (open) chart.querySelector('details')?.setAttribute('open', '');
+    const difference = points.length > 1 && ui.period !== 'all' ? points.at(-1).worth - points[0].worth : 0;
+    grown.replaceChildren(...(Math.abs(difference) * (catalog.exalted ?? 0) >= 0.1
+      ? [h('dt', null, 'Change'), h('dd', { class: difference > 0 ? 'up' : 'down', title: periodText() }, money(difference, true))] : []));
+  };
+  const charted = priced && app.series.length > 1;
+  const picker = charted && periodPicker(change);
+  if (charted) {
+    drawChart();
+    parts.push(drawChart, source => source !== picker && picker.draw());
+  }
+  const recent = h('div');
+  const drawRecent = () => recent.replaceChildren(...recentActivity(drawRecent));
+  drawRecent();
+  parts.push(drawRecent);
 
   return h('div', { class: 'view' },
     h('section', { class: 'panel hero' },
@@ -456,15 +498,15 @@ function overview() {
           : h('p', { class: 'figure' }, count(slots.length), ' items'),
         h('dl', null,
           h('dt', null, 'Holding'), h('dd', null, `${plural(slots.length, 'stack')} in ${plural(app.tabs.length, 'tab')}`),
-          Math.abs(grown) * (catalog.exalted ?? 0) >= 0.1 && [h('dt', null, 'Since last visit'), h('dd', { class: grown > 0 ? 'up' : 'down' }, money(grown, true))],
+          grown,
           priced && [h('dt', null, 'Exchange rate'), h('dd', { class: 'rate' }, h('span', { class: 'money' }, '1', orb('div')), ' = ', h('span', { class: 'money' }, count(Math.round(catalog.exalted)), orb('ex')))])),
-      priced && app.series.length > 1 ? worthChart() : null),
-    honours(),
+      charted && h('div', null, h('div', { class: 'filters' }, picker), chart)),
+    honours(change, parts),
     h('div', { class: 'columns' },
       h('div', { class: 'stackup' },
         h('section', { class: 'panel' },
           h('div', { class: 'head' }, h('h2', null, 'Recent activity'), h('a', { href: link({ view: 'activity' }) }, 'All activity')),
-          app.sessions.slice(0, 5).map(session => haul(session, { max: 10 }))),
+          recent),
         top.length > 0 && h('section', { class: 'panel' },
           h('div', { class: 'head' }, h('h2', null, 'Most valuable right now'), h('p', { class: 'quiet' }, 'Price change is over 7 days')),
           h('table', { class: 'rows' },
@@ -518,19 +560,30 @@ function worthLayers(points) {
     .filter(item => points.some(item.worth));
 }
 
-function worthChart() {
-  const points = [...app.series, { ...app.series.at(-1), time: Math.max(Date.now(), app.series.at(-1).time + 1), worth: app.worth }];
+// The worth over a period: what it was at the start, every change, and the end.
+function pointsIn([from, to]) {
+  const { series } = app;
+  const now = Math.max(Date.now(), series.at(-1).time + 1);
+  const end = Math.min(to, now);
+  const before = series.findLast(point => point.time < from);
+  const inside = series.filter(point => point.time >= from && point.time < end);
+  const points = [...(before && from < end ? [{ ...before, time: from, edge: true }] : []), ...inside];
+  return points.length ? [...points, { ...points.at(-1), time: end, edge: true, now: end === now }] : [];
+}
+
+function worthChart(points) {
   const layers = worthLayers(points);
   const key = item => h('span', { class: 'key' }, h('i'), item.label);
   const peak = Math.max(...points.map(point => point.worth), 1e-9);
   const unit = peak >= 1 ? 1 : app.catalog.exalted;
-  const graph = svg('svg', { role: 'img', 'aria-label': `Stash value from ${day(points[0].time)} to now, at today’s prices, split by who put it in. It ends at ${moneyText(app.worth)}.`, tabindex: 0 });
+  const graph = svg('svg', { role: 'img', 'aria-label': `Stash value from ${day(points[0].time)} to ${points.at(-1).now ? 'now' : day(points.at(-1).time - 1)}, at today’s prices, split by who put it in. It ends at ${moneyText(points.at(-1).worth)}.`, tabindex: 0 });
   const readout = h('output', { hidden: true });
   const box = h('figure', { class: 'chart' }, graph, readout);
   box.style.margin = '0';
   const first = points[0].time;
-  const last = app.series.at(-1).time;
+  const last = points.at(-2).time;
   const now = points.at(-1).time;
+  const ending = points.at(-1).now ? 'Now' : `End of ${day(now - 1)}`;
   const height = 240;
   const pad = { left: 66, right: 12, top: 14, bottom: 26 };
   const step = [0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000].find(size => peak * unit / size <= 4) ?? 10_000;
@@ -547,7 +600,7 @@ function worthChart() {
     x = time => (time > last
       ? width - pad.right - tail * (now - time) / (now - last)
       : pad.left + (time - first) / (last - first || 1) * (room - tail));
-    let path = `M${x(first)} ${y(0)}`;
+    let path = `M${x(first)} ${y(points[0].edge ? points[0].worth : 0)}`;
     for (const point of points) path += `H${x(point.time).toFixed(1)}V${y(point.worth).toFixed(1)}`;
     const text = (at, label, attributes) => Object.assign(svg('text', { ...at, ...attributes }), { textContent: label });
     const parts = [];
@@ -567,13 +620,19 @@ function worthChart() {
       image.addEventListener('error', () => { image.remove(); caption.replaceWith(named()); }, { once: true });
       parts.push(image, caption);
     } else parts.push(named());
-    // Label whole days, as many as fit, and always the present.
-    const midnights = [];
-    for (const date = new Date(new Date(first).setHours(24, 0, 0, 0)); date.getTime() < points.at(-1).time; date.setDate(date.getDate() + 1)) midnights.push(date.getTime());
-    const every = Math.ceil(midnights.length / Math.max(1, Math.floor(width / 90) - 1));
-    midnights.filter((time, index) => index % every === 0 && x(time) < width - 75 && x(time) > pad.left + 10)
-      .forEach(time => parts.push(text({ x: x(time), y: height - 5 }, day(time), { 'text-anchor': 'middle' })));
-    parts.push(text({ x: width - pad.right, y: height - 5 }, 'Now', { 'text-anchor': 'end' }));
+    // Label whole days, or times in a short period, as many as fit, and always the end.
+    const fits = Math.max(1, Math.floor(width / 90) - 1);
+    const minutes = now - first > 2 * 86_400_000 ? 0 : [5, 15, 30, 60, 120, 180, 240, 360, 720].find(size => (now - first) / 60_000 / size <= fits) ?? 0;
+    const ticks = [];
+    for (const date = new Date(new Date(first).setHours(0, 0, 0, 0)); date.getTime() < now; minutes ? date.setMinutes(date.getMinutes() + minutes) : date.setDate(date.getDate() + 1)) {
+      if (date.getTime() > first) ticks.push(date.getTime());
+    }
+    const every = Math.ceil(ticks.length / fits);
+    const clockText = time => (new Date(time).getHours() + new Date(time).getMinutes() === 0 ? day(time)
+      : new Date(time).toLocaleTimeString(undefined, { hour: 'numeric', ...(minutes < 60 && { minute: '2-digit' }) }));
+    ticks.filter((time, index) => (minutes || index % every === 0) && x(time) < width - (points.at(-1).now ? 75 : 130) && x(time) > pad.left + 10)
+      .forEach(time => parts.push(text({ x: x(time), y: height - 5 }, clockText(time), { 'text-anchor': 'middle' })));
+    parts.push(text({ x: width - pad.right, y: height - 5 }, ending, { 'text-anchor': 'end' }));
     const floor = points.map(() => 0);
     for (const item of layers) {
       // Along the top of the layer, then back along the top of the one below it.
@@ -646,10 +705,10 @@ function worthChart() {
   });
   new ResizeObserver(draw).observe(box);
 
-  const days = new Map(app.series.map(item => [day(item.time), item]));
+  const days = new Map(points.filter(item => !item.edge).map(item => [day(item.time), item]));
   return h('div', null, box,
     legend,
-    h('details', null, h('summary', null, 'Show by day'), h('ul', { class: 'days' }, [...days].reverse().slice(0, 30).map(([name, at]) => {
+    days.size > 0 && h('details', null, h('summary', null, 'Show by day'), h('ul', { class: 'days' }, [...days].reverse().slice(0, 30).map(([name, at]) => {
       const present = layers.filter(item => item.worth(at)).sort((a, b) => b.worth(at) - a.worth(at));
       return h('li', null,
         h('p', null, h('span', null, name), h('span', { class: 'num' }, worth(at.worth))),
@@ -900,7 +959,7 @@ function activity() {
 
 /* ---------- Contributions ---------- */
 
-const periods = { all: ['All time', Infinity], month: ['30 days', 30], week: ['7 days', 7], day: ['24 hours', 1], custom: ['Custom'] };
+const periods = { all: ['All time', Infinity], month: ['30 days', 30], week: ['7 days', 7], last: ['Days + hours'], custom: ['Dates'] };
 // The local date as a date field writes it: 2026-12-31.
 const dateText = time => {
   const date = new Date(time);
@@ -909,6 +968,7 @@ const dateText = time => {
 
 // Start and end of the chosen period. Both custom days count in full, and an empty one leaves that side open.
 function periodRange() {
+  if (ui.period === 'last') return [Date.now() - (ui.days * 24 + ui.hours) * 3_600_000, Infinity];
   if (ui.period !== 'custom') return [Date.now() - periods[ui.period][1] * 86_400_000, Infinity];
   const [from, to] = ui.from && ui.to ? [ui.from, ui.to].sort() : [ui.from, ui.to];
   const end = new Date(`${to}T00:00`);
@@ -916,7 +976,7 @@ function periodRange() {
   return [from ? new Date(`${from}T00:00`).getTime() : -Infinity, to ? end.getTime() : Infinity];
 }
 
-// Redraws only itself and calls back, so a half-typed date keeps its focus.
+// Redraws only itself and calls back with itself, so a half-typed date keeps its focus.
 function periodPicker(update) {
   const box = h('div', { class: 'period' });
   const first = dateText(app.events[0]?.time ?? Date.now());
@@ -924,18 +984,26 @@ function periodPicker(update) {
   const field = (label, name) => h('label', null, label, h('input', { type: 'date', value: ui[name], min: first, max: today, onchange: event => {
     if (!event.target.validity.valid) return;
     ui[name] = event.target.value;
-    update();
+    update(box);
   } }));
+  // An empty field, or nothing at all in both, waits for the rest to be typed.
+  const length = (label, name, max) => h('label', null, h('input', { type: 'number', inputmode: 'numeric', min: 0, max, step: 1, value: ui[name], oninput: event => {
+    const size = event.target.valueAsNumber;
+    if (!event.target.validity.valid || Number.isNaN(size) || size + (name === 'days' ? ui.hours : ui.days) === 0) return;
+    ui[name] = size;
+    update(box);
+  }, onchange: event => { event.target.value = ui[name]; } }), label);
   const draw = () => box.replaceChildren(
     segments('Period', ui.period, Object.entries(periods).map(([id, [label]]) => [id, label]), value => {
       ui.period = value;
       if (value === 'custom' && !ui.from && !ui.to) [ui.from, ui.to] = [first, today];
       draw();
       box.querySelector('[aria-pressed=true]').focus({ preventScroll: true });
-      update();
+      update(box);
     }),
-    ...(ui.period === 'custom' ? [field('From', 'from'), field('To', 'to')] : []));
+    ...(ui.period === 'custom' ? [field('From', 'from'), field('To', 'to')] : ui.period === 'last' ? [length('days', 'days', 3650), length('hours', 'hours', 23)] : []));
   draw();
+  box.draw = draw;
   return box;
 }
 
@@ -974,6 +1042,7 @@ const pieces = row => {
 };
 
 function periodText() {
+  if (ui.period === 'last') return `Last ${[ui.days && plural(ui.days, 'day'), ui.hours && plural(ui.hours, 'hour')].filter(Boolean).join(' ')}`;
   if (ui.period !== 'custom') return periods[ui.period][0];
   const [from, to] = periodRange();
   const date = time => new Date(time).toLocaleDateString(undefined, { dateStyle: 'medium' });
@@ -1015,7 +1084,7 @@ const breakdownButton = (row, group) => h('div', { class: 'actions' },
   h('button', { type: 'button', 'aria-label': `Item breakdown for ${shortName(row.who)}`, onclick: () => openBreakdown(row, group) }, icon('list'), 'Item breakdown'));
 
 // The front page's row of banners, one for each member, best first.
-function honours() {
+function honours(change, parts) {
   const { catalog, members } = app;
   if (!members.length) return null;
   const priced = catalog.exalted !== null;
@@ -1042,10 +1111,12 @@ function honours() {
     rows.length > 8 ? h('p', { class: 'quiet' }, `${plural(rows.length - 8, 'more member')} in the full breakdown`) : '');
   };
   fill();
+  const picker = periodPicker(change);
+  parts.push(fill, source => source !== picker && picker.draw());
   return h('section', { class: 'panel honours' },
     h('div', { class: 'head' }, h('h2', null, 'Guild contributions'),
       h('div', { class: 'filters' }, typePicker(fill), h('a', { href: link({ view: 'contributions' }) }, 'Full breakdown'))),
-    h('div', { class: 'filters' }, periodPicker(fill),
+    h('div', { class: 'filters' }, picker,
       select('I am', me, [['', 'choose yourself'], ...members.map(member => [member.who, shortName(member.who)])], value => { me = value; store.set('me', value); render(); })),
     results);
 }
