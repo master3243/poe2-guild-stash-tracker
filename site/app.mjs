@@ -1,6 +1,6 @@
 import {
   bestGemLevel, collection, contributions, createCatalog, gemInfo, gemRequirement, netByName, parseCopiedItem, parseLog, replay, sessions, tabLayout, worthSeries,
-} from './model.mjs?v=0.5.7';
+} from './model.mjs?v=0.5.8';
 
 const $ = id => document.getElementById(id);
 const DATA_POLL = 60_000;
@@ -685,7 +685,7 @@ function activity() {
 
 /* ---------- Contributions ---------- */
 
-const periods = { day: ['24 hours', 1], week: ['7 days', 7], month: ['30 days', 30], all: ['All time', Infinity], custom: ['Custom'] };
+const periods = { all: ['All time', Infinity], month: ['30 days', 30], week: ['7 days', 7], day: ['24 hours', 1], custom: ['Custom'] };
 // The local date as a date field writes it: 2026-12-31.
 const dateText = time => {
   const date = new Date(time);
