@@ -3,7 +3,9 @@ const status = byId('status');
 const form = byId('unlock');
 const keyInput = byId('key');
 const refresh = byId('refresh');
+const sessionKeyName = 'poe2-guild-stash-tracker:key';
 let currentKey;
+let loadVersion = 0;
 
 function csvRows(text) {
   const rows = [];
@@ -73,6 +75,7 @@ function render(text) {
 }
 
 async function load(key) {
+  const versionForRequest = ++loadVersion;
   status.textContent = 'Loading encrypted data…';
   refresh.disabled = true;
   form.querySelector('button').disabled = true;
@@ -81,20 +84,28 @@ async function load(key) {
     if (!response.ok) throw new Error('No data has been published yet.');
     const bytes = new Uint8Array(await response.arrayBuffer());
     const text = await decrypt(bytes, key);
-    render(text);
     const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+    if (versionForRequest !== loadVersion) return;
+    render(text);
     const version = Array.from(digest.slice(0, 6), n => n.toString(16).padStart(2, '0')).join('');
     const updated = response.headers.get('Last-Modified');
     status.textContent = `Upload ${version}${updated ? ` · Published ${new Date(updated).toLocaleString()}` : ''}`;
     currentKey = key;
+    try {
+      sessionStorage.setItem(sessionKeyName, key);
+    } catch {
+      // The dashboard can still use the key in memory when browser storage is unavailable.
+    }
     keyInput.value = '';
     form.hidden = true;
     byId('dashboard').hidden = false;
   } catch (error) {
-    status.textContent = error.message;
+    if (versionForRequest === loadVersion) status.textContent = error.message;
   } finally {
-    refresh.disabled = false;
-    form.querySelector('button').disabled = false;
+    if (versionForRequest === loadVersion) {
+      refresh.disabled = false;
+      form.querySelector('button').disabled = false;
+    }
   }
 }
 
@@ -103,9 +114,18 @@ form.addEventListener('submit', event => {
   void load(keyInput.value.trim());
 });
 refresh.addEventListener('click', () => void load(currentKey));
+function savedKey() {
+  try {
+    return sessionStorage.getItem(sessionKeyName);
+  } catch {
+    return null;
+  }
+}
+
 function unlockFromLink() {
   const sharedKey = new URLSearchParams(location.hash.slice(1)).get('key');
-  if (sharedKey) void load(sharedKey);
+  const key = sharedKey || currentKey || savedKey();
+  if (key) void load(key);
 }
 
 window.addEventListener('hashchange', unlockFromLink);
