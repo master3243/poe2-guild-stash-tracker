@@ -1,6 +1,6 @@
 import {
   bestGemLevel, collection, contributions, createCatalog, gemInfo, gemRequirement, netByName, parseCopiedItem, parseLog, replay, sessions, tabLayout, worthSeries,
-} from './model.mjs?v=0.5.0';
+} from './model.mjs?v=0.5.1';
 
 const $ = id => document.getElementById(id);
 const DATA_POLL = 60_000;
@@ -188,14 +188,15 @@ function cell(name, { qty = 1, signed = false, dim = false, isNew = false, posit
   const gem = gemInfo(name);
   const amount = signed ? `${qty > 0 ? '+' : '−'}${count(Math.abs(qty))}` : qty > 1 ? count(qty) : '';
   const button = h('button', {
-    type: 'button', class: `cell ${item.rarity}${dim ? ' dim' : ''}${isNew ? ' fresh' : ''}`, 'data-item': name,
+    type: 'button', class: `cell ${item.rarity}${dim ? ' dim' : ''}${isNew ? ' fresh' : ''}`, 'data-item': name, 'data-delta': signed && String(qty),
     'aria-label': `${name}${amount ? `, ${amount}` : ''}`, onclick: () => openDetail(name),
   }, picture(item), amount && h('span', { class: 'qty' }, amount), gem && h('span', { class: 'gemlv' }, gem.level));
   if (position) Object.assign(button.style, position);
   return button;
 }
 
-function card(name) {
+// With a delta, the card is about that movement and not about what the stash holds.
+function card(name, delta = 0) {
   const item = app.catalog.item(name);
   const stock = app.slots.filter(slot => watchId(app.catalog.item(slot.name)) === watchId(item));
   const total = stock.reduce((sum, slot) => sum + slot.qty, 0);
@@ -207,9 +208,11 @@ function card(name) {
     item.text && h('section', { class: 'text' }, item.text),
     item.flavour && h('section', { class: 'flavour' }, item.flavour),
     h('section', null,
-      item.price !== null && h('div', { class: 'worth' }, h('span', { class: 'num' }, money(item.price)), ' each', total > 1 && [', ', money(item.price * total), ` for all ${count(total)}`]),
+      item.price !== null && h('div', { class: 'worth' }, h('span', { class: 'num' }, money(item.price)), ' each', !delta && total > 1 && [', ', money(item.price * total), ` for all ${count(total)}`]),
+      delta !== 0 && h('div', { class: delta > 0 ? 'up' : 'down' }, `${count(Math.abs(delta))} ${delta > 0 ? 'put in' : 'taken out'}`, item.price !== null && [', worth ', money(item.price * Math.abs(delta))]),
+      item.price === null && h('div', { class: 'quiet' }, delta ? 'No known price, so it counts as 0' : 'No known price'),
       item.price !== null && item.thin && h('div', { class: 'quiet' }, 'Rarely traded, so this price is rough'),
-      h('div', { class: total ? 'up' : 'quiet' }, total ? `${count(total)} in the stash: ${[...new Set(stock.map(slot => slot.tab))].join(', ')}` : 'Not in the stash')));
+      h('div', { class: total && !delta ? 'up' : 'quiet' }, total ? `${count(total)} in the stash${delta ? ' now' : ''}: ${[...new Set(stock.map(slot => slot.tab))].join(', ')}` : 'Not in the stash')));
 }
 
 function trendText(value) {
@@ -265,7 +268,7 @@ function hideTip() {
   tip.hidden = true;
 }
 function showTip(target) {
-  tip.replaceChildren(card(target.dataset.item));
+  tip.replaceChildren(card(target.dataset.item, Number(target.dataset.delta ?? 0)));
   tip.hidden = false;
   const box = target.getBoundingClientRect();
   const left = box.right + 10 + tip.offsetWidth < innerWidth ? box.right + 10 : Math.max(8, box.left - tip.offsetWidth - 10);
@@ -692,7 +695,11 @@ function contributionsView() {
   // "under 0.1" would be misleading when nothing moved at all.
   const worth = value => (value ? money(value) : '0');
   const net = value => h('span', { class: value > 0 ? 'up' : value < 0 ? 'down' : 'quiet' }, value ? money(value, true) : '0');
-  const list = (label, items) => items.size > 0 && h('div', null, h('p', { class: 'quiet' }, label),
+  const unpriced = items => {
+    const total = [...items].reduce((sum, [name, delta]) => sum + (catalog.item(name).price === null ? Math.abs(delta) : 0), 0);
+    return total > 0 && ` (${count(total)} not counted, no known price)`;
+  };
+  const list = (label, items) => items.size > 0 && h('div', null, h('p', { class: 'quiet' }, label, unpriced(items)),
     strip([...items].map(([name, delta]) => ({ name, delta })).sort((a, b) => Math.abs(catalog.value(b.name, b.delta)) - Math.abs(catalog.value(a.name, a.delta))), 16));
   const flow = (label, value, color) => h('div', { class: 'flow' }, h('span', null, label),
     h('i', { vars: { '--part': percent(value / most), '--fill': color } }), h('span', { class: 'num' }, worth(value)));
