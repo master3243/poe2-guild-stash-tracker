@@ -1,6 +1,6 @@
 import {
   bestGemLevel, collection, contributions, createCatalog, gemInfo, gemRequirement, netByName, parseCopiedItem, parseLog, replay, sessions, tabLayout, worthSeries,
-} from './model.mjs?v=0.5.6';
+} from './model.mjs?v=0.5.7';
 
 const $ = id => document.getElementById(id);
 const DATA_POLL = 60_000;
@@ -736,6 +736,14 @@ const net = value => h('span', { class: value > 0 ? 'up' : value < 0 ? 'down' : 
 const flow = (label, part, value, color) => h('div', { class: 'flow' }, h('span', null, label),
   h('i', { vars: { '--part': percent(part), '--fill': color } }), h('span', { class: 'num' }, worth(value)));
 
+// How many items moved each way. A stack of 10 counts as 10.
+const pieces = row => {
+  const total = items => [...items.values()].reduce((sum, delta) => sum + Math.abs(delta), 0);
+  const [added, taken] = [total(row.added), total(row.taken)];
+  return h('div', { class: 'flow pieces' }, h('span', null, 'Items'), h('span', { class: 'num' },
+    added > 0 && h('span', { class: 'up' }, `+${count(added)}`), added > 0 && taken > 0 && ' ', taken > 0 && h('span', { class: 'down' }, `−${count(taken)}`)));
+};
+
 // The front page's row of banners, one for each member, best first.
 function honours() {
   const { catalog, members } = app;
@@ -795,7 +803,7 @@ function contributionsView() {
     results.replaceChildren(...rows.map(row => h('section', { class: 'panel member' },
       h('div', { class: 'head' }, h('h3', null, person(row.who)),
         h('p', null, h('span', { class: 'num' }, net(row.in - row.out)), h('span', { class: 'quiet' }, ` over ${plural(row.visits, 'visit')}`))),
-      flow('Put in', row.in / most, row.in, 'var(--up)'), flow('Taken out', row.out / most, row.out, 'var(--down)'),
+      flow('Put in', row.in / most, row.in, 'var(--up)'), flow('Taken out', row.out / most, row.out, 'var(--down)'), pieces(row),
       list('Items put in', row.added), list('Items taken out', row.taken))),
     rows.length ? '' : h('section', { class: 'panel' }, 'Nothing like that moved in this period.'));
   };
