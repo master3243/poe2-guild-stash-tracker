@@ -1,0 +1,115 @@
+// Builds site/market.json: public item data and prices for the dashboard.
+// It never sees guild data. Usage: node src-market/build.mjs site/market.json
+import { readFileSync, writeFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
+
+const ninja = 'https://poe.ninja/poe2/api';
+const repoe = 'https://repoe-fork.github.io/poe2';
+const exchangeTypes = ['Currency', 'Fragments', 'Abyss', 'UncutGems', 'LineageSupportGems', 'Essences', 'SoulCores',
+  'Idols', 'Runes', 'Ritual', 'Expedition', 'Delirium', 'Breach', 'Verisium'];
+const uniqueTypes = ['UniqueWeapons', 'UniqueArmours', 'UniqueAccessories', 'UniqueFlasks', 'UniqueCharms',
+  'UniqueJewels', 'UniqueSanctumRelics', 'UniqueTablets'];
+const skippedClasses = /^(QuestItem|HiddenItem|AtlasUpgradeItem|Heist|Microtransaction|InstanceLocalItem|ConventionTreasure|PantheonSoul|UniqueFragment|IncursionArm|GiftBox|.*_OLD$)/;
+
+async function getJson(url) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const response = await fetch(url, {
+        headers: { Accept: 'application/json', 'User-Agent': 'guild-stash-dashboard/1.0' },
+        signal: AbortSignal.timeout(30_000),
+      });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      return await response.json();
+    } catch (error) {
+      if (attempt === 2) throw new Error(`${url}: ${error.message}`);
+      await new Promise(resolve => setTimeout(resolve, 2000 * (attempt + 1)));
+    }
+  }
+}
+
+// "[EnergyShield|Energy Shield]" is a link in the game. Keep only its visible text.
+export const plain = text => (text ?? '').replace(/\[(?:[^\]|]*\|)?([^\]]*)\]/g, '$1').replace(/\r/g, '').trim();
+const round = value => Number(Number(value).toPrecision(4));
+const artPath = item => item.visual_identity?.dds_file?.replace(/\.dds$/, '') ?? '';
+const lines = mods => (mods ?? []).map(mod => plain(mod.text)).filter(Boolean);
+
+export function uniqueEntry(line, sizes) {
+  const [width, height] = sizes.get(line.name) ?? [1, 1];
+  const implicit = lines(line.implicitModifiers);
+  return {
+    n: line.name, b: line.baseType, c: plain(line.category).replace('Socketless ', ''),
+    p: round(line.primaryValue), q: line.listingCount ?? 0, t: line.sparkLine?.totalChange ?? null,
+    i: line.icon, l: line.levelRequired || 0, w: width, h: height,
+    a: lines(line.propertyModifiers), ...(implicit.length && { x: implicit }),
+    m: lines(line.explicitModifiers), f: plain(line.flavourText),
+  };
+}
+
+async function build() {
+  const { economyLeagues } = await getJson(`${ninja}/data/index-state`);
+  const league = economyLeagues.find(item => item.name === process.env.POE_LEAGUE) ??
+    economyLeagues.find(item => item.indexed && !item.hardcore) ?? economyLeagues[0];
+  const query = type => `league=${encodeURIComponent(league.name)}&type=${type}`;
+
+  const items = {};
+  let rates;
+  for (const type of exchangeTypes) {
+    const page = await getJson(`${ninja}/economy/exchange/current/overview?${query(type)}`);
+    if (page.core?.primary !== 'divine' || !page.lines?.length) continue;
+    rates ??= page.core.rates;
+    const details = new Map(page.items.map(item => [item.id, item]));
+    for (const line of page.lines) {
+      const item = details.get(line.id);
+      if (item) items[item.name] = [round(line.primaryValue), type, line.sparkline?.totalChange ?? null, round(line.volumePrimaryValue ?? 0)];
+    }
+  }
+  if (!rates?.exalted || !items['Exalted Orb']) throw new Error('The price feed has no exalted rate.');
+
+  const sizes = new Map(Object.values(await getJson(`${repoe}/uniques.min.json`))
+    .map(item => [item.name, [item.inventory_width, item.inventory_height]]));
+  const uniques = [];
+  for (const type of uniqueTypes) {
+    const page = await getJson(`${ninja}/economy/stash/current/item/overview?${query(type)}`);
+    for (const line of page.lines ?? []) uniques.push(uniqueEntry(line, sizes));
+  }
+  if (uniques.length < 100) throw new Error('The price feed has too few uniques.');
+
+  const bases = {};
+  for (const item of Object.values(await getJson(`${repoe}/base_items.min.json`))) {
+    if (!item.name || item.release_state !== 'released' || skippedClasses.test(item.item_class)) continue;
+    const text = [item.properties?.description, item.properties?.directions].map(plain).filter(Boolean).join('\n');
+    bases[item.name] = [item.item_class, artPath(item), item.inventory_width, item.inventory_height, ...(text ? [text] : [])];
+  }
+  return {
+    league: league.name, at: new Date().toISOString(), stashAt: process.env.STASH_AT || null,
+    rates: { exalted: rates.exalted, chaos: rates.chaos }, items, uniques, bases,
+  };
+}
+
+async function main() {
+  const [output, fallbackUrl] = process.argv.slice(2);
+  let market;
+  try {
+    market = await build();
+  } catch (error) {
+    // Old prices are better than no deploy. The dashboard shows their age.
+    console.warn(`::warning::Could not refresh prices. ${error.message}`);
+    if (!fallbackUrl) throw error;
+    try {
+      market = { ...await getJson(fallbackUrl), stashAt: process.env.STASH_AT || null };
+    } catch {
+      console.warn('::warning::No earlier prices to reuse. The dashboard will show items without prices.');
+      return;
+    }
+  }
+  writeFileSync(output, JSON.stringify(market));
+  console.log(`${market.league}: ${Object.keys(market.items).length} prices, ${market.uniques.length} uniques, ` +
+    `${Object.keys(market.bases).length} bases, ${(readFileSync(output).length / 1024).toFixed(0)} KB`);
+}
+
+if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
+  main().catch(error => {
+    console.error(`Market build failed: ${error.message}`);
+    process.exitCode = 1;
+  });
+}

@@ -1,0 +1,107 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { bestGemLevel, collection, createCatalog, netByName, parseCopiedItem, parseLog, parseStack, replay, sessions, tabLayout, worthSeries } from '../site/model.mjs';
+
+const head = '\uFEFFDate,Id,League,Account,Action,Stash,Item,X,Y\r\n';
+let nextId = 10;
+const row = (minute, who, action, tab, item, x = 0, y = 0) =>
+  `${new Date(Date.UTC(2026, 0, 1, 0, minute)).toISOString()},${nextId++},L,${who},${action},${tab},"${item}",${x},${y}`;
+const read = (...rows) => parseLog(head + rows.reverse().join('\r\n') + '\r\n');
+const held = slots => Object.fromEntries(slots.map(slot => [`${slot.tab}:${slot.x},${slot.y}:${slot.name}`, slot.qty]));
+
+const market = {
+  league: 'L', rates: { exalted: 100, chaos: 10 },
+  items: { 'Exalted Orb': [0.01, 'Currency', 1], 'Divine Orb': [1, 'Currency', 0] },
+  uniques: [
+    { n: 'Dusk', b: 'Old Boots', c: 'Boots', p: 0.5, q: 9, t: 0, i: 'x', l: 16, w: 2, h: 2, a: [], m: ['+1'], f: '' },
+    { n: 'Dusk', b: 'Fine Old Boots', c: 'Boots', p: 2, q: 9, t: 0, i: 'x', l: 40, w: 2, h: 2, a: [], m: ['+1'], f: '' },
+    { n: 'Dawn', b: 'Iron Ring', c: 'Ring', p: 0.1, q: 9, t: 0, i: 'x', l: 1, w: 1, h: 1, a: [], m: [], f: '' },
+  ],
+  bases: { 'Exalted Orb': ['StackableCurrency', 'a', 1, 1], 'Emerald Ring': ['Ring', 'r', 1, 1], Ring: ['Ring', 'r', 1, 1], 'Old Boots': ['Boots', 'b', 2, 2] },
+};
+
+test('stack sizes', () => {
+  assert.deepEqual(parseStack('10× Exalted Orb'), { qty: 10, name: 'Exalted Orb' });
+  assert.deepEqual(parseStack('1,234× Exalted Orb'), { qty: 1234, name: 'Exalted Orb' });
+  assert.deepEqual(parseStack('Exalted Orb'), { qty: 1, name: 'Exalted Orb' });
+});
+
+test('replay keeps totals and works out each change', () => {
+  const { events, slots } = replay(read(
+    row(0, 'a', 'added', 'T', '10× Exalted Orb'), row(1, 'a', 'modified', 'T', '30× Exalted Orb'), row(2, 'b', 'modified', 'T', '25× Exalted Orb')));
+  assert.deepEqual(events.map(event => event.delta), [10, 20, -5]);
+  assert.deepEqual(held(slots), { 'T:0,0:Exalted Orb': 25 });
+});
+
+test('movements in the same second follow their ids', () => {
+  const { slots } = replay(read(row(0, 'a', 'added', 'T', 'Divine Orb'), row(0, 'a', 'removed', 'T', 'Divine Orb'), row(0, 'a', 'added', 'T', 'Divine Orb', 3)));
+  assert.deepEqual(held(slots), { 'T:3,0:Divine Orb': 1 });
+});
+
+test('a stack older than the log has an unknown change', () => {
+  const { events, slots } = replay(read(row(0, 'a', 'modified', 'T', '50× Exalted Orb'), row(1, 'a', 'modified', 'T', '60× Exalted Orb')));
+  assert.deepEqual(events.map(event => [event.delta, event.known]), [[0, false], [10, true]]);
+  assert.equal(worthSeries(events, slots, createCatalog(market).value).at(-1).worth, 0.6);
+});
+
+test('unique tabs share slot numbers', () => {
+  const { slots } = replay(read(row(0, 'a', 'added', 'U', 'Dusk Old Boots'), row(1, 'a', 'added', 'U', 'Dawn Iron Ring')));
+  assert.equal(slots.length, 2);
+});
+
+test('moving an item keeps the first owner and nets to nothing', () => {
+  const { events, slots } = replay(read(row(0, 'a', 'added', 'T', 'Divine Orb'), row(5, 'b', 'removed', 'T', 'Divine Orb'), row(6, 'b', 'added', 'T', 'Divine Orb', 4)));
+  assert.equal(slots[0].by, 'a');
+  assert.deepEqual([...netByName(events.filter(event => event.who === 'b'))], []);
+  const [latest] = sessions(events);
+  assert.equal(latest.who, 'b');
+  assert.equal(latest.net.size, 0);
+});
+
+test('a long break starts a new session', () => {
+  const { events } = replay(read(row(0, 'a', 'added', 'T', 'Divine Orb'), row(50, 'a', 'added', 'T', 'Divine Orb', 1)));
+  assert.equal(sessions(events).length, 2);
+});
+
+test('catalog reads rarities', () => {
+  const catalog = createCatalog(market);
+  const rarity = name => catalog.item(name).rarity;
+  assert.equal(rarity('Dusk Old Boots'), 'unique');
+  assert.equal(rarity('Tainted Emerald Ring of the Meteor'), 'magic');
+  assert.equal(rarity('Doom Grip Emerald Ring'), 'rare');
+  assert.equal(catalog.item('Doom Grip Emerald Ring').title, 'Doom Grip');
+  assert.equal(rarity('Exalted Orb'), 'currency');
+  assert.equal(rarity('Old Boots'), 'normal');
+  assert.equal(catalog.value('Exalted Orb', 50), 0.5);
+  assert.equal(createCatalog(null).value('Exalted Orb', 50), 0);
+});
+
+test('collection counts a unique once across its bases', () => {
+  const catalog = createCatalog(market);
+  const { slots } = replay(read(row(0, 'a', 'added', 'U', 'Dusk Fine Old Boots')));
+  const entries = collection(catalog, slots);
+  assert.equal(entries.length, 2);
+  const dusk = entries.find(entry => entry.name === 'Dusk');
+  assert.equal(dusk.held.length, 1);
+  assert.equal(dusk.full, 'Dusk Fine Old Boots');
+  assert.equal(dusk.price, 0.5);
+});
+
+test('copied items', () => {
+  const copied = parseCopiedItem('Item Class: Boots\r\nRarity: Unique\r\nDusk\r\nOld Boots\r\n--------\r\nEvasion: 1');
+  assert.equal(copied.name, 'Dusk Old Boots');
+  assert.equal(parseCopiedItem('Rarity: Currency\nExalted Orb\n--------\nStack Size: 1,025/20').qty, 1025);
+  assert.equal(parseCopiedItem('hello'), null);
+});
+
+test('tab layouts and gem levels', () => {
+  const rarity = name => createCatalog(market).item(name).rarity;
+  const at = (x, y, name) => ({ x, y, name });
+  assert.equal(tabLayout([at(0, 0, 'Divine Orb'), at(46, 0, 'Exalted Orb')], rarity), 'slots');
+  assert.equal(tabLayout([at(0, 11, 'Divine Orb')], rarity), 'grid12');
+  assert.equal(tabLayout([at(13, 2, 'Divine Orb')], rarity), 'grid24');
+  assert.equal(tabLayout([at(83, 1, 'Uncut Skill Gem (Level 3)')], rarity), 'gems');
+  assert.equal(tabLayout([at(0, 0, 'Dusk Old Boots')], rarity), 'uniques');
+  assert.equal(bestGemLevel(46), 12);
+  assert.equal(bestGemLevel(1), 1);
+});

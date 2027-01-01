@@ -1,0 +1,929 @@
+import {
+  bestGemLevel, collection, createCatalog, gemInfo, gemRequirement, netByName, parseCopiedItem, parseLog, replay, sessions, tabLayout, worthSeries,
+} from './model.mjs?v=0.4.0';
+
+const $ = id => document.getElementById(id);
+const DATA_POLL = 60_000;
+const MARKET_POLL = 30 * 60_000;
+const VISIT_GAP = 30 * 60_000;
+const memberColors = ['#338ced', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#0aac23', '#9887ef', '#eb6263'];
+
+/* ---------- Small helpers ---------- */
+
+// Text always goes in as text, so names from the log can never become markup.
+function h(tag, props, ...children) {
+  const node = document.createElement(tag);
+  for (const [name, value] of Object.entries(props ?? {})) {
+    if (value === undefined || value === null || value === false) continue;
+    if (name.startsWith('on')) node.addEventListener(name.slice(2), value);
+    else if (name === 'vars') for (const [key, item] of Object.entries(value)) node.style.setProperty(key, item);
+    else if (name === 'class') node.className = value;
+    else node.setAttribute(name, value === true ? '' : value);
+  }
+  node.append(...children.flat(9).filter(child => child !== null && child !== undefined && child !== false));
+  return node;
+}
+
+function svg(tag, attributes, ...children) {
+  const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, value);
+  node.append(...children);
+  return node;
+}
+
+const keyName = 'poe2-guild-stash-tracker:';
+const stores = ['localStorage', 'sessionStorage'];
+const store = {
+  get(name) {
+    for (const kind of stores) {
+      try {
+        const value = window[kind].getItem(keyName + name);
+        if (value !== null) return value;
+      } catch {
+        // Try the next storage if this one is unavailable.
+      }
+    }
+    return null;
+  },
+  set(name, value) {
+    let saved = false;
+    for (const kind of stores) {
+      try {
+        window[kind].setItem(keyName + name, value);
+        saved = true;
+      } catch {
+        // The page still works without storage.
+      }
+    }
+    return saved;
+  },
+  remove(name) {
+    for (const kind of stores) {
+      try {
+        window[kind].removeItem(keyName + name);
+      } catch {
+        // Nothing was saved there.
+      }
+    }
+  },
+  json(name, fallback) {
+    try {
+      return JSON.parse(this.get(name)) ?? fallback;
+    } catch {
+      return fallback;
+    }
+  },
+};
+
+const count = value => value.toLocaleString();
+const plural = (value, one, many = `${one}s`) => `${count(value)} ${value === 1 ? one : many}`;
+const trim = value => value.toLocaleString(undefined, { maximumFractionDigits: value < 10 ? 1 : 0 });
+const shortName = account => account.replace(/#\d+$/, '');
+const day = time => new Date(time).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+const clock = time => new Date(time).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+const moment = time => `${day(time)}, ${clock(time)}`;
+
+function ago(time) {
+  const minutes = Math.max(0, Math.round((Date.now() - time) / 60_000));
+  if (minutes < 1) return 'just now';
+  if (minutes < 60) return `${minutes} min ago`;
+  if (minutes < 48 * 60) return `${plural(Math.round(minutes / 60), 'hour')} ago`;
+  return `${plural(Math.round(minutes / 1440), 'day')} ago`;
+}
+
+function money(divine, signed = false) {
+  const size = Math.abs(divine);
+  const exalted = size * (app.catalog.exalted ?? 0);
+  const text = size >= 1 ? `${trim(size)} div` : exalted >= 0.1 ? `${trim(exalted)} ex` : 'under 0.1 ex';
+  return `${divine < 0 ? '−' : signed ? '+' : ''}${text}`;
+}
+
+function toast(text) {
+  const note = h('p', null, text);
+  $('toasts').append(note);
+  setTimeout(() => note.remove(), 7000);
+}
+
+async function copy(text, message) {
+  try {
+    await navigator.clipboard.writeText(text);
+    toast(message);
+  } catch {
+    toast('Your browser blocked copying.');
+  }
+}
+
+/* ---------- State ---------- */
+
+const app = { key: null, digest: null, market: null, catalog: createCatalog(null), log: [], events: [], slots: [], since: null };
+const ui = {
+  tab: null, stashFilter: '', show: 'missing', kind: '', sort: 'price', limit: 60, level: Number(store.get('level')) || 30,
+  who: '', where: '', direction: '', feedFilter: '', feedLimit: 20,
+};
+const watched = new Set(store.json('watch', []));
+let me = store.get('me') ?? '';
+
+const watchId = item => (item.rarity === 'unique' ? item.title : item.name);
+const fresh = time => app.since !== null && time > app.since;
+
+function recompute() {
+  app.catalog = createCatalog(app.market);
+  Object.assign(app, replay(app.log));
+  const { catalog, events, slots } = app;
+  app.sessions = sessions(events);
+  app.series = worthSeries(events, slots, catalog.value);
+  app.worth = slots.reduce((sum, slot) => sum + catalog.value(slot.name, slot.qty), 0);
+  app.collection = collection(catalog, slots);
+  app.members = [...new Set(events.map(event => event.who))].map((who, index) => {
+    const own = events.filter(event => event.who === who);
+    const net = netByName(own);
+    return {
+      who, color: memberColors[index] ?? '#8d8574', last: own.at(-1).time,
+      worth: [...net].reduce((sum, [name, delta]) => sum + catalog.value(name, delta), 0),
+      uniques: slots.filter(slot => slot.by === who && catalog.item(slot.name).rarity === 'unique').length,
+    };
+  }).sort((a, b) => b.worth - a.worth);
+  app.tabs = [...new Set(events.map(event => event.tab))].map(name => {
+    const items = slots.filter(slot => slot.tab === name);
+    return { name, items, layout: tabLayout(items, item => catalog.item(item).rarity) };
+  });
+}
+
+// "New" means since the last visit, where a visit ends after half an hour away.
+function trackVisit() {
+  const newest = app.events.at(-1)?.time ?? 0;
+  const seen = store.json('seen', null);
+  if (app.since === null && seen) app.since = Date.now() - seen.at > VISIT_GAP ? seen.newest : seen.base;
+  store.set('seen', JSON.stringify({ base: app.since ?? newest, newest, at: Date.now() }));
+}
+
+/* ---------- Items ---------- */
+
+function picture(item) {
+  const label = () => h('span', { class: 'noart' }, item.title);
+  if (!item.icon) return label();
+  const image = h('img', { src: item.icon, alt: '', loading: 'lazy', decoding: 'async' });
+  image.addEventListener('error', () => image.replaceWith(label()), { once: true });
+  return image;
+}
+
+function cell(name, { qty = 1, signed = false, dim = false, isNew = false, position } = {}) {
+  const item = app.catalog.item(name);
+  const gem = gemInfo(name);
+  const amount = signed ? `${qty > 0 ? '+' : '−'}${count(Math.abs(qty))}` : qty > 1 ? count(qty) : '';
+  const button = h('button', {
+    type: 'button', class: `cell ${item.rarity}${dim ? ' dim' : ''}${isNew ? ' fresh' : ''}`, 'data-item': name,
+    'aria-label': `${name}${amount ? `, ${amount}` : ''}`, onclick: () => openDetail(name),
+  }, picture(item), amount && h('span', { class: 'qty' }, amount), gem && h('span', { class: 'gemlv' }, gem.level));
+  if (position) Object.assign(button.style, position);
+  return button;
+}
+
+function card(name) {
+  const item = app.catalog.item(name);
+  const stock = app.slots.filter(slot => watchId(app.catalog.item(slot.name)) === watchId(item));
+  const total = stock.reduce((sum, slot) => sum + slot.qty, 0);
+  const block = (lines, type) => lines.length > 0 && h('section', { class: type }, lines.map(line => h('div', null, line)));
+  return h('div', { class: `card ${item.rarity}` },
+    h('header', null, h('span', null, item.title), item.base && h('span', null, item.base)),
+    h('section', { class: 'quiet' }, item.kind, item.properties.map(line => h('div', null, line)), item.level > 1 && h('div', null, `Requires level ${item.level}`)),
+    block(item.implicit, 'mods'), block(item.mods, 'mods'),
+    item.text && h('section', { class: 'text' }, item.text),
+    item.flavour && h('section', { class: 'flavour' }, item.flavour),
+    h('section', null,
+      item.price !== null && h('div', { class: 'worth' }, h('span', { class: 'num' }, money(item.price)), ' each', total > 1 && `, ${money(item.price * total)} for all ${count(total)}`),
+      item.price !== null && item.thin && h('div', { class: 'quiet' }, 'Rarely traded, so this price is rough'),
+      h('div', { class: total ? 'up' : 'quiet' }, total ? `${count(total)} in the stash: ${[...new Set(stock.map(slot => slot.tab))].join(', ')}` : 'Not in the stash')));
+}
+
+function trendText(value) {
+  if (value === null || Math.abs(value) < 1) return h('span', { class: 'quiet' }, 'steady');
+  return h('span', { class: value > 0 ? 'up' : 'down' }, `${value > 0 ? '▲' : '▼'} ${Math.abs(Math.round(value))}%`);
+}
+
+function openDetail(name) {
+  hideTip();
+  const item = app.catalog.item(name);
+  const id = watchId(item);
+  const same = entry => watchId(app.catalog.item(entry.name)) === id;
+  const held = app.slots.filter(same);
+  const past = app.events.filter(event => same(event) && (event.delta || !event.known)).reverse();
+  const watch = h('button', { type: 'button', onclick: () => { toggleWatch(id); label(); } });
+  const label = () => { watch.textContent = watched.has(id) ? 'Stop watching' : 'Watch for this'; };
+  label();
+  const dialog = $('detail');
+  dialog.replaceChildren(
+    item.icon ? h('div', { class: 'art' }, picture(item)) : '',
+    card(name),
+    h('div', { class: 'body' },
+      h('div', { class: 'actions' },
+        watch,
+        h('button', { type: 'button', onclick: () => copy(`"${item.title}"`, 'Copied. Paste it into the stash search box in the game.') }, 'Copy in-game search'),
+        h('a', { href: `https://poe2db.tw/us/${encodeURIComponent(item.title.replace(/ \(.*\)$/, '').replaceAll(' ', '_'))}`, target: '_blank', rel: 'noopener noreferrer' }, 'PoE2DB'),
+        h('button', { type: 'button', onclick: () => dialog.close() }, 'Close')),
+      held.length > 0 && h('div', null, h('h3', null, 'Where it is'), h('ul', null, held.slice(0, 12).map(slot => h('li', null,
+        h('button', { type: 'button', class: 'linkish', onclick: () => { dialog.close(); ui.stashFilter = item.title; go({ view: 'stash', tab: slot.tab }); } }, `${slot.tab}${slot.qty > 1 ? ` ×${count(slot.qty)}` : ''}`),
+        h('span', { class: 'quiet' }, `from ${shortName(slot.by)}, ${moment(slot.since)}`))))),
+      past.length > 0 && h('details', null, h('summary', null, `History (${plural(past.length, 'movement')})`), h('ul', null, past.slice(0, 40).map(event => h('li', null,
+        h('span', null, `${shortName(event.who)} ${describeChange(event)}`), h('span', { class: 'quiet' }, moment(event.time))))))));
+  dialog.showModal();
+  dialog.scrollTop = 0;
+}
+$('detail').addEventListener('click', event => event.target === $('detail') && $('detail').close());
+
+function describeChange(event) {
+  if (!event.known && event.action === 'modified') return `changed ${event.tab} to ${count(event.qty)}`;
+  return event.delta > 0 ? `added ${count(event.delta)} to ${event.tab}` : `took ${count(-event.delta)} from ${event.tab}`;
+}
+
+function toggleWatch(id) {
+  if (!watched.delete(id)) watched.add(id);
+  store.set('watch', JSON.stringify([...watched]));
+  render();
+}
+
+/* ---------- Hover tooltip ---------- */
+
+const tip = $('tip');
+function hideTip() {
+  tip.hidden = true;
+}
+function showTip(target) {
+  tip.replaceChildren(card(target.dataset.item));
+  tip.hidden = false;
+  const box = target.getBoundingClientRect();
+  const left = box.right + 10 + tip.offsetWidth < innerWidth ? box.right + 10 : Math.max(8, box.left - tip.offsetWidth - 10);
+  const top = Math.min(Math.max(8, box.top - 20), Math.max(8, innerHeight - tip.offsetHeight - 8));
+  tip.style.transform = `translate(${Math.round(left)}px, ${Math.round(top)}px)`;
+}
+document.addEventListener('pointerover', event => {
+  if (event.pointerType === 'touch') return;
+  const target = event.target.closest?.('[data-item]');
+  if (target) showTip(target);
+  else hideTip();
+});
+document.addEventListener('focusin', event => event.target.matches('[data-item]:focus-visible') ? showTip(event.target) : hideTip());
+addEventListener('scroll', hideTip, { passive: true, capture: true });
+
+/* ---------- Shared pieces ---------- */
+
+function crest(who) {
+  const color = app.members.find(member => member.who === who)?.color ?? '#8d8574';
+  return svg('svg', { viewBox: '0 0 22 26', 'aria-hidden': 'true' },
+    svg('path', { d: 'M1.500 1.500h19v12c0 5.500-4 9-9.500 11-5.500-2-9.500-5.500-9.500-11z', fill: color, stroke: '#14110d' }),
+    Object.assign(svg('text', { x: 11, y: 16, 'text-anchor': 'middle', 'font-size': 13, 'font-weight': 700, fill: '#0b0a08' }), { textContent: shortName(who)[0]?.toUpperCase() ?? '?' }));
+}
+const person = who => h('span', { class: 'who', title: who }, crest(who), shortName(who), who === me && ' (you)');
+
+function haul(session, { max = 12, expand = false } = {}) {
+  const items = [...session.net].map(([name, delta]) => ({ name, delta, worth: app.catalog.value(name, delta) }))
+    .sort((a, b) => Math.abs(b.worth) - Math.abs(a.worth));
+  const added = items.filter(item => item.delta > 0);
+  const taken = items.filter(item => item.delta < 0);
+  const sum = list => plural(list.reduce((total, item) => total + Math.abs(item.delta), 0), 'item');
+  const worth = items.reduce((total, item) => total + item.worth, 0);
+  const actions = [added.length && `added ${sum(added)}`, taken.length && `took ${sum(taken)}`].filter(Boolean).join(' and ') || (session.events.some(event => !event.known) ? 'changed stacks' : 'tidied up');
+  const shown = items.slice(0, max);
+  return h('article', { class: `haul${fresh(session.end) && session.who !== me ? ' new' : ''}` },
+    h('div', { class: 'line' },
+      h('p', null, person(session.who), ` ${actions} in ${[...session.tabs].join(', ')}`),
+      h('p', { class: 'quiet' }, worth !== 0 && h('span', { class: `num ${worth > 0 ? 'up' : 'down'}` }, money(worth, true)), ' ', h('time', { title: new Date(session.end).toLocaleString() }, ago(session.end)))),
+    shown.length > 0 && h('div', { class: 'cells' }, shown.map(item => cell(item.name, { qty: item.delta, signed: true })),
+      items.length > max && h('span', { class: 'more' }, `and ${items.length - max} more`)),
+    expand && h('details', null, h('summary', null, `Every movement (${count(session.events.length)})`),
+      h('div', { class: 'scroll' }, h('table', { class: 'rows' }, h('tbody', null, [...session.events].reverse().map(event => h('tr', null,
+        h('td', { class: 'quiet' }, clock(event.time)), h('td', null, event.action), h('td', null, event.tab),
+        h('td', { class: 'r' }, event.known ? `${event.delta > 0 ? '+' : '−'}${count(Math.abs(event.delta))}` : ''), h('td', null, event.name))))))));
+}
+
+function select(label, value, options, change) {
+  const input = h('select', { onchange: event => change(event.target.value) }, options.map(([id, text]) => h('option', { value: id, selected: id === value }, text)));
+  return h('label', null, label, input);
+}
+function segments(label, value, options, change) {
+  return h('div', { class: 'segments', role: 'group', 'aria-label': label }, options.map(([id, text]) =>
+    h('button', { type: 'button', 'aria-pressed': String(id === value), onclick: () => change(id) }, text)));
+}
+const percent = value => `${Math.max(0, Math.min(100, value * 100)).toFixed(1)}%`;
+
+/* ---------- Overview ---------- */
+
+function overview() {
+  const { catalog, slots, members, events } = app;
+  const priced = catalog.exalted !== null;
+  const arrivals = sessions(events.filter(event => event.who !== me && fresh(event.time)));
+  const groups = new Map();
+  for (const slot of slots) {
+    const { group } = catalog.item(slot.name);
+    groups.set(group, (groups.get(group) ?? 0) + catalog.value(slot.name, slot.qty));
+  }
+  const wealth = [...groups].filter(([, worth]) => worth > 0).sort((a, b) => b[1] - a[1]);
+  const stacks = new Map();
+  for (const slot of slots) stacks.set(slot.name, (stacks.get(slot.name) ?? 0) + slot.qty);
+  const top = [...stacks].map(([name, qty]) => ({ name, qty, item: catalog.item(name), worth: catalog.value(name, qty) })).filter(row => row.worth).sort((a, b) => b.worth - a.worth).slice(0, 10);
+  const owned = app.collection.filter(entry => entry.held.length);
+  const easy = app.collection.filter(entry => !entry.held.length && entry.price).sort((a, b) => a.price - b.price).slice(0, 8);
+  const grown = app.since === null ? 0 : app.worth - (app.series.findLast(point => point.time <= app.since)?.worth ?? app.worth);
+
+  return h('div', { class: 'view' },
+    h('section', { class: 'panel hero' },
+      h('div', null,
+        h('h2', null, priced ? 'The stash is worth' : 'The stash holds'),
+        priced
+          ? h('p', { class: 'figure' }, (app.worth >= 1 ? app.worth : app.worth * catalog.exalted).toLocaleString(undefined, { maximumFractionDigits: 1 }), h('img', { src: catalog.item(app.worth >= 1 ? 'Divine Orb' : 'Exalted Orb').icon, alt: app.worth >= 1 ? 'divine' : 'exalted' }))
+          : h('p', { class: 'figure' }, count(slots.length), ' items'),
+        h('dl', null,
+          priced && app.worth >= 1 && [h('dt', null, 'In exalted'), h('dd', null, count(Math.round(app.worth * catalog.exalted)))],
+          h('dt', null, 'Holding'), h('dd', null, `${plural(slots.length, 'stack')} in ${plural(app.tabs.length, 'tab')}`),
+          Math.abs(grown) * (catalog.exalted ?? 0) >= 0.1 && [h('dt', null, 'Since last visit'), h('dd', { class: grown > 0 ? 'up' : 'down' }, money(grown, true))],
+          priced && [h('dt', null, '1 divine'), h('dd', null, `${count(Math.round(catalog.exalted))} exalted`)])),
+      priced && app.series.length > 1 ? worthChart() : null),
+    h('div', { class: 'columns' },
+      h('div', { class: 'stackup' },
+        h('section', { class: 'panel' },
+          h('div', { class: 'head' }, h('h2', null, arrivals.length ? 'Since your last visit' : 'Latest at the stash'), h('a', { href: link({ view: 'activity' }) }, 'All activity')),
+          app.since !== null && !arrivals.length && h('p', { class: 'quiet' }, 'Nothing new from the others since your last visit.'),
+          (arrivals.length ? arrivals : app.sessions).slice(0, 5).map(session => haul(session, { max: 10 }))),
+        top.length > 0 && h('section', { class: 'panel' },
+          h('div', { class: 'head' }, h('h2', null, 'Most valuable right now'), h('p', { class: 'quiet' }, 'Price change is over 7 days')),
+          h('table', { class: 'rows' },
+            h('thead', null, h('tr', null, h('th', null, 'Item'), h('th', { class: 'r wide-only' }, 'Each'), h('th', { class: 'r' }, 'Total'), h('th', { class: 'r' }, '7 days'))),
+            h('tbody', null, top.map(row => h('tr', null,
+              h('td', null, h('div', { class: 'item' }, cell(row.name, { qty: row.qty }), h('button', { type: 'button', class: `linkish name-${row.item.rarity}`, onclick: () => openDetail(row.name) }, row.item.title))),
+              h('td', { class: 'r quiet wide-only' }, money(row.item.price)), h('td', { class: 'r num' }, money(row.worth)), h('td', { class: 'r' }, trendText(row.item.trend)))))))),
+      h('div', { class: 'stackup' },
+        h('section', { class: 'panel' },
+          h('div', { class: 'head' }, h('h2', null, 'Unique collection'), h('a', { href: link({ view: 'uniques' }) }, 'Open')),
+          app.collection.length ? [
+            h('p', null, h('span', { class: 'num' }, `${owned.length} of ${app.collection.length}`), ' found'),
+            h('div', { class: 'progress' }, h('i', { vars: { '--part': percent(owned.length / app.collection.length) } })),
+            easy.length > 0 && [h('p', { class: 'quiet' }, 'Cheapest ones still missing'), h('div', { class: 'cells' }, easy.map(entry => cell(entry.full)))],
+          ] : h('p', { class: 'quiet' }, 'The unique list could not be loaded.')),
+        watchPanel(),
+        h('section', { class: 'panel' },
+          h('h2', null, 'Members'),
+          priced && h('p', { class: 'quiet' }, 'Value added minus value taken, at today’s prices'),
+          h('ul', { class: 'bars' }, members.map(member => h('li', null, h('button', { type: 'button', class: 'bar-row', onclick: () => { ui.who = member.who; go({ view: 'activity' }); } },
+            h('div', { class: 'line' }, person(member.who), h('span', { class: 'num' }, priced ? money(member.worth) : '')),
+            h('i', { vars: { '--part': percent(member.worth / Math.max(...members.map(other => other.worth), 1e-9)), '--fill': member.color } }),
+            h('small', null, `${plural(member.uniques, 'unique')} in the stash, last here ${ago(member.last)}`))))),
+          h('div', { class: 'filters' }, select('I am', me, [['', 'choose yourself'], ...members.map(member => [member.who, shortName(member.who)])], value => { me = value; store.set('me', value); render(); }))),
+        wealth.length > 0 && h('section', { class: 'panel' },
+          h('h2', null, 'Where the value is'),
+          h('ul', { class: 'bars' }, wealth.map(([group, worth]) => h('li', null,
+            h('div', { class: 'line' }, h('span', null, group), h('span', { class: 'num' }, money(worth))),
+            h('i', { vars: { '--part': percent(worth / wealth[0][1]) } }))))))),
+    !events.length && h('p', null, 'The log is empty.'));
+}
+
+function watchPanel() {
+  const rows = [...watched].map(id => {
+    const held = app.slots.filter(slot => watchId(app.catalog.item(slot.name)) === id);
+    const full = held[0]?.name ?? (app.catalog.byName.get(id) ? `${app.catalog.byName.get(id)[0].n} ${app.catalog.byName.get(id)[0].b}` : id);
+    return { id, held, full, isNew: held.some(slot => fresh(slot.since)) };
+  }).sort((a, b) => b.isNew - a.isNew || b.held.length - a.held.length);
+  return h('section', { class: 'panel' }, h('h2', null, 'Watching'),
+    rows.length ? h('table', { class: 'rows' }, h('tbody', null, rows.map(row => h('tr', null,
+      h('td', null, h('div', { class: 'item' }, cell(row.full, { isNew: row.isNew }), h('button', { type: 'button', class: 'linkish', onclick: () => openDetail(row.full) }, row.id))),
+      h('td', { class: `r ${row.held.length ? 'up' : 'quiet'}` }, row.held.length ? `${row.isNew ? 'Just arrived: ' : ''}${[...new Set(row.held.map(slot => slot.tab))].join(', ')}` : 'Not yet')))))
+      : h('p', { class: 'quiet' }, 'Open any item and choose “Watch for this”. It will be listed here, and you’ll see when a guildmate drops one in. Only you see your list.'));
+}
+
+function worthChart() {
+  const points = [...app.series, { time: Math.max(Date.now(), app.series.at(-1).time), worth: app.worth }];
+  const peak = Math.max(...points.map(point => point.worth), 1e-9);
+  const unit = peak >= 1 ? 1 : app.catalog.exalted;
+  const graph = svg('svg', { role: 'img', 'aria-label': `Stash value from ${day(points[0].time)} to now, at today’s prices. It ends at ${money(app.worth)}.`, tabindex: 0 });
+  const readout = h('output', { hidden: true });
+  const box = h('figure', { class: 'chart' }, graph, readout);
+  box.style.margin = '0';
+  const first = points[0].time;
+  const span = points.at(-1).time - first || 1;
+  const height = 240;
+  const pad = { left: 44, right: 12, top: 14, bottom: 26 };
+  const step = [0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000].find(size => peak * unit / size <= 4) ?? 10_000;
+  const top = Math.ceil(peak * unit / step) * step;
+  let x;
+  const y = worth => height - pad.bottom - worth * unit / top * (height - pad.top - pad.bottom);
+
+  function draw() {
+    const width = box.clientWidth;
+    if (!width) return;
+    x = time => pad.left + (time - first) / span * (width - pad.left - pad.right);
+    let path = `M${x(first)} ${y(0)}`;
+    for (const point of points) path += `H${x(point.time).toFixed(1)}V${y(point.worth).toFixed(1)}`;
+    const text = (at, label, attributes) => Object.assign(svg('text', { ...at, ...attributes }), { textContent: label });
+    const parts = [];
+    for (let value = 0; value <= top + step / 9; value += step) {
+      const level = height - pad.bottom - value / top * (height - pad.top - pad.bottom);
+      parts.push(svg('line', { class: 'grid', x1: pad.left, x2: width - pad.right, y1: level, y2: level }), text({ x: pad.left - 8, y: level + 4 }, trim(value), { 'text-anchor': 'end' }));
+    }
+    // Label whole days, as many as fit, and always the present.
+    const midnights = [];
+    for (const date = new Date(new Date(first).setHours(24, 0, 0, 0)); date.getTime() < points.at(-1).time; date.setDate(date.getDate() + 1)) midnights.push(date.getTime());
+    const every = Math.ceil(midnights.length / Math.max(1, Math.floor(width / 90) - 1));
+    midnights.filter((time, index) => index % every === 0 && x(time) < width - 75 && x(time) > pad.left + 10)
+      .forEach(time => parts.push(text({ x: x(time), y: height - 5 }, day(time), { 'text-anchor': 'middle' })));
+    parts.push(text({ x: width - pad.right, y: height - 5 }, 'Now', { 'text-anchor': 'end' }));
+    parts.push(svg('path', { class: 'area', d: `${path}V${y(0)}Z` }), svg('path', { class: 'line', d: path }));
+    graph.setAttribute('viewBox', `0 0 ${width} ${height}`);
+    graph.replaceChildren(...parts);
+  }
+
+  let cursor = points.length - 1;
+  function point(index) {
+    cursor = Math.max(0, Math.min(points.length - 1, index));
+    graph.querySelectorAll('.hair, .dot').forEach(node => node.remove());
+    const at = points[cursor];
+    graph.append(svg('line', { class: 'hair', x1: x(at.time), x2: x(at.time), y1: pad.top, y2: height - pad.bottom }), svg('circle', { class: 'dot', cx: x(at.time), cy: y(at.worth), r: 5 }));
+    readout.replaceChildren(h('b', null, money(at.worth)), moment(at.time));
+    readout.hidden = false;
+    readout.style.transform = `translate(${Math.max(0, Math.min(box.clientWidth - readout.offsetWidth, x(at.time) - readout.offsetWidth - 12))}px, 0)`;
+  }
+  const leave = () => {
+    readout.hidden = true;
+    graph.querySelectorAll('.hair, .dot').forEach(node => node.remove());
+  };
+  graph.addEventListener('pointermove', event => {
+    const left = event.clientX - graph.getBoundingClientRect().left;
+    const next = points.findIndex(item => x(item.time) > left);
+    point(next < 0 ? points.length - 1 : Math.max(0, next - 1));
+  });
+  graph.addEventListener('pointerleave', leave);
+  graph.addEventListener('blur', leave);
+  graph.addEventListener('keydown', event => {
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+    event.preventDefault();
+    point(cursor + (event.key === 'ArrowLeft' ? -1 : 1));
+  });
+  new ResizeObserver(draw).observe(box);
+
+  const days = new Map(app.series.map(item => [day(item.time), item.worth]));
+  return h('div', null, h('p', { class: 'quiet' }, `Value over time in ${unit === 1 ? 'divine' : 'exalted'}, at today’s prices`), box,
+    h('details', null, h('summary', null, 'Show by day'), h('table', { class: 'rows' }, h('tbody', null, [...days].reverse().slice(0, 30).map(([name, worth]) => h('tr', null, h('td', null, name), h('td', { class: 'r num' }, money(worth))))))));
+}
+
+/* ---------- Stash ---------- */
+
+const matcher = query => {
+  const words = query.toLowerCase().replaceAll('"', '').split(/\s+/).filter(Boolean);
+  return name => {
+    if (!words.length) return true;
+    const item = app.catalog.item(name);
+    const text = `${name} ${item.kind} ${item.group} ${item.mods.join(' ')} ${item.implicit.join(' ')}`.toLowerCase();
+    return words.every(word => text.includes(word));
+  };
+};
+
+function stash() {
+  const tab = app.tabs.find(item => item.name === ui.tab) ?? app.tabs[0];
+  if (!tab) return h('section', { class: 'panel' }, 'The stash is empty.');
+  const body = h('div');
+  const tabs = h('div', { class: 'stash-tabs', role: 'tablist', 'aria-label': 'Stash tabs' });
+  const fill = () => {
+    const matches = matcher(ui.stashFilter);
+    tabs.replaceChildren(...app.tabs.map(item => {
+      const hits = item.items.filter(slot => matches(slot.name)).length;
+      return h('button', { type: 'button', role: 'tab', 'aria-selected': String(item === tab), onclick: () => go({ view: 'stash', tab: item.name }) }, item.name, ui.stashFilter.trim() && ` (${hits})`);
+    }));
+    body.replaceChildren(tabContents(tab, matches));
+  };
+  const search = h('input', { id: 'stash-filter', type: 'search', value: ui.stashFilter, placeholder: 'Highlight: a name, boots, cold resistance…', 'aria-label': 'Highlight items in the stash', oninput: event => { ui.stashFilter = event.target.value; fill(); } });
+  fill();
+  return h('section', { class: 'panel' }, h('div', { class: 'filters' }, search, h('p', { class: 'quiet' }, 'Also searches the modifiers on uniques')), tabs, h('div', { class: 'well' }, body));
+}
+
+function tabContents(tab, matches) {
+  const { catalog } = app;
+  const worth = tab.items.reduce((sum, slot) => sum + catalog.value(slot.name, slot.qty), 0);
+  const last = app.events.findLast(event => event.tab === tab.name);
+  const summary = h('div', { class: 'head' }, h('h2', null, tab.name), h('p', { class: 'quiet' },
+    [plural(tab.items.length, 'stack'), worth && `worth ${money(worth)}`, last && `last used ${ago(last.time)} by ${shortName(last.who)}`].filter(Boolean).join(', ')));
+  const slotCell = (slot, extra) => cell(slot.name, { qty: slot.qty, dim: !matches(slot.name), isNew: fresh(slot.touched), ...extra });
+  if (!tab.items.length) return h('div', null, summary, h('p', { class: 'quiet' }, 'Nothing here right now.'));
+
+  if (tab.layout.startsWith('grid')) {
+    const size = tab.layout === 'grid12' ? 12 : 24;
+    const grid = h('div', { class: `grid${size === 24 ? ' quad' : ''}`, vars: { '--n': size } }, tab.items.map(slot => {
+      const item = catalog.item(slot.name);
+      return slotCell(slot, { position: { gridColumn: `${slot.x + 1} / span ${item.w}`, gridRow: `${slot.y + 1} / span ${item.h}` } });
+    }));
+    return h('div', null, summary, h('div', { class: 'tab-body' }, h('div', { class: 'scroll' }, grid), stockList(tab.items, matches)));
+  }
+  if (tab.layout === 'gems') return h('div', null, summary, gemShelves(tab.items, name => !matches(name)));
+  const shelves = new Map();
+  for (const slot of tab.items) {
+    const item = catalog.item(slot.name);
+    const shelf = tab.layout === 'uniques' ? item.kind : item.group;
+    shelves.set(shelf, [...shelves.get(shelf) ?? [], slot]);
+  }
+  const total = list => list.reduce((sum, slot) => sum + catalog.value(slot.name, slot.qty), 0);
+  return h('div', null, summary, h('div', { class: 'shelves' }, [...shelves].sort((a, b) => total(b[1]) - total(a[1])).map(([shelf, list]) => h('div', { class: 'shelf' },
+    h('h3', null, shelf, h('span', null, total(list) ? money(total(list)) : '')),
+    h('div', { class: 'tiles' }, list.sort((a, b) => a.x - b.x).map(slot => {
+      const item = catalog.item(slot.name);
+      return h('div', { class: `tile${tab.layout === 'uniques' ? ' tall' : ''}` }, slotCell(slot), h('span', { class: `name-${item.rarity}` }, item.title), item.price !== null && h('small', null, money(item.price * slot.qty)));
+    }))))));
+}
+
+function stockList(items, matches) {
+  const totals = new Map();
+  for (const slot of items) if (matches(slot.name)) totals.set(slot.name, (totals.get(slot.name) ?? 0) + slot.qty);
+  const rows = [...totals].sort((a, b) => app.catalog.value(...b) - app.catalog.value(...a));
+  return h('div', null, h('h3', null, 'In this tab'), h('table', { class: 'rows' }, h('tbody', null, rows.map(([name, qty]) => h('tr', null,
+    h('td', { class: 'r num' }, count(qty)),
+    h('td', null, h('button', { type: 'button', class: `linkish name-${app.catalog.item(name).rarity}`, 'data-item': name, onclick: () => openDetail(name) }, name)),
+    h('td', { class: 'r quiet' }, app.catalog.item(name).price === null ? '' : money(app.catalog.value(name, qty))))))));
+}
+
+function gemShelves(items, dim, best = {}) {
+  const kinds = { Skill: new Map(), Spirit: new Map(), Support: new Map() };
+  for (const slot of items) {
+    const gem = gemInfo(slot.name);
+    if (gem) kinds[gem.kind].set(gem.level, (kinds[gem.kind].get(gem.level) ?? 0) + slot.qty);
+  }
+  const most = Math.max(...Object.values(kinds).flatMap(levels => [...levels.values()]), 1);
+  return Object.entries(kinds).filter(([, levels]) => levels.size).map(([kind, levels]) => h('div', { class: 'shelf' },
+    h('h3', null, `Uncut ${kind.toLowerCase()} gems`, h('span', null, count([...levels.values()].reduce((a, b) => a + b, 0)))),
+    h('div', { class: 'gemrow' }, [...levels].sort((a, b) => b[0] - a[0]).map(([level, qty]) => {
+      const name = `Uncut ${kind} Gem (Level ${level})`;
+      return h('button', { type: 'button', class: `gemtile${dim(name) ? ' dim' : ''}${best[kind] === level ? ' best' : ''}`, 'data-item': name, 'aria-label': `${name}, ${qty} in the stash`, vars: { '--heat': percent(qty / most) }, onclick: () => openDetail(name) },
+        h('b', null, level), h('span', null, `×${qty}`), app.catalog.item(name).price !== null && h('small', null, money(app.catalog.item(name).price)));
+    }))));
+}
+
+/* ---------- Uniques ---------- */
+
+function uniques() {
+  const all = app.collection;
+  if (!all.length) return h('section', { class: 'panel' }, h('h2', null, 'Unique collection'), h('p', null, 'The unique list could not be loaded. Try again later.'));
+  const owned = all.filter(entry => entry.held.length);
+  const kinds = [...new Set(all.map(entry => entry.kind))].sort();
+  const sorts = { price: (a, b) => a.price - b.price, dear: (a, b) => b.price - a.price, level: (a, b) => a.level - b.level, name: (a, b) => a.name.localeCompare(b.name), newest: (a, b) => (b.held[0]?.since ?? 0) - (a.held[0]?.since ?? 0) };
+  const scope = all.filter(entry => !ui.kind || entry.kind === ui.kind);
+  const list = scope.filter(entry => ui.show === 'all' || (ui.show === 'owned') === Boolean(entry.held.length)).sort(sorts[ui.sort]);
+  const set = (name, value) => { ui[name] = value; ui.limit = 60; render(); };
+  const missingCost = scope.filter(entry => !entry.held.length).reduce((sum, entry) => sum + entry.price, 0);
+  return h('section', { class: 'panel' },
+    h('div', { class: 'head' }, h('h2', null, `${owned.length} of ${all.length} uniques found`), h('p', { class: 'quiet' }, `Counting every unique traded in ${app.catalog.league}`)),
+    h('div', { class: 'progress' }, h('i', { vars: { '--part': percent(owned.length / all.length) } })),
+    h('div', { class: 'filters' },
+      segments('Show', ui.show, [['missing', 'Missing'], ['owned', 'Found'], ['all', 'All']], value => set('show', value)),
+      select('Type', ui.kind, [['', 'All types'], ...kinds.map(kind => {
+        const part = all.filter(entry => entry.kind === kind);
+        return [kind, `${kind} (${part.filter(entry => entry.held.length).length}/${part.length})`];
+      })], value => set('kind', value)),
+      select('Sort by', ui.sort, [['price', 'Cheapest'], ['dear', 'Most valuable'], ['level', 'Level'], ['name', 'Name'], ['newest', 'Newest find']], value => set('sort', value)),
+      ui.show === 'missing' && list.length > 0 && h('button', { type: 'button', onclick: () => copy(list.map(entry => entry.name).join('\n'), `Copied ${plural(list.length, 'name')}.`) }, 'Copy this list')),
+    ui.show === 'missing' && h('p', { class: 'quiet' }, `${plural(list.length, 'unique')} to go${ui.kind ? ` in ${ui.kind}` : ''}. Buying them all would cost about ${money(missingCost)}.`),
+    h('div', { class: 'tiles' }, list.slice(0, ui.limit).map(entry => h('div', { class: `tile tall${entry.held.length ? '' : ' missing'}` },
+      cell(entry.held[0]?.name ?? entry.full, { qty: entry.held.length, isNew: entry.held.some(slot => fresh(slot.since)) }),
+      h('span', { class: entry.held.length ? 'name-unique' : '' }, entry.name),
+      h('small', null, entry.held.length ? `from ${shortName(entry.held[0].by)}` : money(entry.price))))),
+    !list.length && h('p', null, 'Nothing here.'),
+    list.length > ui.limit && h('p', null, h('button', { type: 'button', onclick: () => { ui.limit += 120; render(); } }, `Show more (${count(list.length - ui.limit)} left)`)));
+}
+
+/* ---------- Gear up ---------- */
+
+function gear() {
+  const results = h('div', { class: 'view' });
+  const fill = () => {
+    const level = ui.level;
+    const gear = app.slots.map(slot => ({ slot, item: app.catalog.item(slot.name) })).filter(({ item }) => item.rarity === 'unique');
+    const usable = gear.filter(({ item }) => item.level <= level);
+    const soon = gear.filter(({ item }) => item.level > level && item.level <= level + 8).sort((a, b) => a.item.level - b.item.level);
+    const kinds = new Map();
+    for (const entry of usable.sort((a, b) => b.item.level - a.item.level)) kinds.set(entry.item.kind, [...kinds.get(entry.item.kind) ?? [], entry]);
+    const best = {};
+    for (const slot of app.slots) {
+      const gem = gemInfo(slot.name);
+      if (gem && gem.kind !== 'Support' && gemRequirement(gem.level) <= level) best[gem.kind] = Math.max(best[gem.kind] ?? 0, gem.level);
+    }
+    const gems = app.slots.filter(slot => gemInfo(slot.name));
+    const tile = ({ slot, item }) => h('div', { class: 'tile tall' }, cell(slot.name), h('span', { class: 'name-unique' }, item.title), h('small', null, `Level ${item.level || 1}`));
+    results.replaceChildren(
+      gems.length ? h('section', { class: 'panel' },
+        h('div', { class: 'head' }, h('h2', null, 'Gems'), h('p', { class: 'quiet' }, `At level ${level} you can use skill gems up to level ${bestGemLevel(level)}`)),
+        gemShelves(gems, name => { const gem = gemInfo(name); return gem.kind !== 'Support' && gemRequirement(gem.level) > level; }, best)) : '',
+      h('section', { class: 'panel' },
+        h('div', { class: 'head' }, h('h2', null, `${plural(usable.length, 'unique')} you can wear now`), h('p', { class: 'quiet' }, 'Attribute requirements aren’t checked')),
+        usable.length ? h('div', { class: 'shelves' }, [...kinds].map(([kind, list]) => h('div', { class: 'shelf' }, h('h3', null, kind), h('div', { class: 'tiles' }, list.map(tile))))) : h('p', { class: 'quiet' }, 'Nothing at this level yet.')),
+      soon.length ? h('section', { class: 'panel' }, h('h2', null, `Coming up by level ${level + 8}`), h('div', { class: 'tiles' }, soon.map(tile))) : '');
+  };
+  const change = event => {
+    const value = Math.round(Number(event.target.value));
+    if (!(value >= 1 && value <= 100)) return;
+    ui.level = value;
+    store.set('level', value);
+    for (const input of [range, number]) if (input !== event.target) input.value = value;
+    fill();
+  };
+  const range = h('input', { id: 'level-range', type: 'range', min: 1, max: 100, value: ui.level, 'aria-label': 'Character level', oninput: change });
+  const number = h('input', { id: 'level-number', type: 'number', min: 1, max: 100, value: ui.level, 'aria-label': 'Character level', oninput: change });
+  fill();
+  return h('div', { class: 'view' }, h('section', { class: 'panel' }, h('div', { class: 'level' }, h('span', null, 'My character is level'), range, number)), results);
+}
+
+/* ---------- Activity ---------- */
+
+function activity() {
+  const list = h('div');
+  const fill = () => {
+    const matches = matcher(ui.feedFilter);
+    const chosen = sessions(app.events.filter(event => (!ui.who || event.who === ui.who) && (!ui.where || event.tab === ui.where) && matches(event.name)))
+      .filter(session => !ui.direction || [...session.net.values()].some(delta => (ui.direction === 'in' ? delta > 0 : delta < 0)));
+    list.replaceChildren(...chosen.slice(0, ui.feedLimit).map(session => haul(session, { max: 24, expand: true })),
+      chosen.length ? '' : h('p', { class: 'quiet' }, 'No movements match.'),
+      chosen.length > ui.feedLimit ? h('button', { type: 'button', onclick: () => { ui.feedLimit += 40; fill(); } }, `Show more (${count(chosen.length - ui.feedLimit)} left)`) : '');
+  };
+  const set = (name, value) => { ui[name] = value; fill(); };
+  const direction = h('div');
+  const drawDirection = () => direction.replaceChildren(segments('Direction', ui.direction, [['', 'Both'], ['in', 'Added'], ['out', 'Taken']], value => { set('direction', value); drawDirection(); }));
+  drawDirection();
+  fill();
+  return h('section', { class: 'panel' },
+    h('div', { class: 'head' }, h('h2', null, 'Activity'), h('p', { class: 'quiet' }, 'Grouped by visit. Items that were only moved around are left out of the totals.')),
+    h('div', { class: 'filters' },
+      h('input', { id: 'feed-filter', type: 'search', value: ui.feedFilter, placeholder: 'Filter by item', 'aria-label': 'Filter activity by item', oninput: event => set('feedFilter', event.target.value) }),
+      select('Member', ui.who, [['', 'Everyone'], ...app.members.map(member => [member.who, shortName(member.who)])], value => set('who', value)),
+      select('Tab', ui.where, [['', 'All tabs'], ...app.tabs.map(tab => [tab.name, tab.name])], value => set('where', value)), direction), list);
+}
+
+/* ---------- Finder ---------- */
+
+const find = $('find');
+const found = $('found');
+let picked = -1;
+
+function closeFinder() {
+  found.hidden = true;
+  find.setAttribute('aria-expanded', 'false');
+  find.removeAttribute('aria-activedescendant');
+}
+
+function search(query, verdict) {
+  picked = -1;
+  const words = query.trim();
+  if (!words) return closeFinder();
+  const matches = matcher(words);
+  const starts = name => (name.toLowerCase().startsWith(words.toLowerCase()) ? 0 : 1);
+  const stock = new Map();
+  for (const slot of app.slots) {
+    if (!matches(slot.name)) continue;
+    const row = stock.get(slot.name) ?? { qty: 0, tabs: new Set() };
+    row.qty += slot.qty;
+    row.tabs.add(slot.tab);
+    stock.set(slot.name, row);
+  }
+  const held = [...stock].sort((a, b) => starts(a[0]) - starts(b[0]) || app.catalog.value(...[b[0], b[1].qty]) - app.catalog.value(...[a[0], a[1].qty])).slice(0, 25);
+  const lower = words.toLowerCase();
+  const missing = app.collection.filter(entry => !entry.held.length && entry.full.toLowerCase().includes(lower)).sort((a, b) => starts(a.full) - starts(b.full)).slice(0, 8);
+  const option = (name, note, right) => h('button', { type: 'button', role: 'option', tabindex: -1, 'aria-selected': 'false', onclick: () => { find.value = ''; closeFinder(); openDetail(name); } },
+    h('span', { class: `cell mini ${app.catalog.item(name).rarity}` }, picture(app.catalog.item(name))),
+    h('span', null, h('span', { class: `name-${app.catalog.item(name).rarity}` }, name), h('small', null, note)), h('span', { class: 'num' }, right));
+  const rows = [
+    ...held.map(([name, row]) => option(name, `In ${[...row.tabs].join(', ')}`, `×${count(row.qty)}`)),
+    ...missing.map(entry => option(entry.full, 'Not in the stash', money(entry.price))),
+  ];
+  rows.forEach((row, index) => { row.id = `found-${index}`; });
+  found.replaceChildren(verdict ? h('div', { class: 'verdict' }, verdict) : '', ...rows, rows.length || verdict ? '' : h('p', null, `The guild has nothing matching “${words}”.`));
+  found.hidden = false;
+  find.setAttribute('aria-expanded', 'true');
+}
+
+// Answers "should I put this in the stash?" for an item copied in the game.
+function judge(copied) {
+  const entry = app.collection.find(item => item.name === copied.title);
+  if (copied.rarity === 'unique') {
+    if (copied.unidentified) return 'Identify it first, then copy it again.';
+    if (!entry) return `${copied.title} isn’t on the list of traded uniques.`;
+    return entry.held.length
+      ? `The guild already has ${entry.name}, from ${shortName(entry.held[0].by)}. It sells for about ${money(entry.price)}.`
+      : `The guild doesn’t have ${entry.name} yet. Put it in the stash. It sells for about ${money(entry.price)}.`;
+  }
+  const qty = app.slots.filter(slot => slot.name === copied.name).reduce((sum, slot) => sum + slot.qty, 0);
+  const { price } = app.catalog.item(copied.name);
+  return `${qty ? `The guild has ${count(qty)} of these.` : 'The guild has none of these.'}${price === null ? '' : ` Yours ${copied.qty === 1 ? 'is' : 'are'} worth about ${money(price * copied.qty)}.`}`;
+}
+
+function checkCopied(text) {
+  const copied = parseCopiedItem(text);
+  if (!copied) return false;
+  const query = copied.rarity === 'unique' ? copied.title : copied.name;
+  find.value = query;
+  find.focus();
+  search(query, judge(copied));
+  return true;
+}
+
+find.addEventListener('input', () => search(find.value));
+find.addEventListener('focus', () => find.value && found.hidden && search(find.value));
+find.addEventListener('keydown', event => {
+  const rows = [...found.querySelectorAll('[role=option]')];
+  if (event.key === 'Escape') closeFinder();
+  else if (event.key === 'Enter') {
+    // Without this, the same key press also presses the first button in the dialog.
+    event.preventDefault();
+    if (!found.hidden) rows[Math.max(0, picked)]?.click();
+  }
+  else if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && rows.length) {
+    event.preventDefault();
+    picked = (picked + (event.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length;
+    rows.forEach((row, index) => row.setAttribute('aria-selected', String(index === picked)));
+    rows[picked].scrollIntoView({ block: 'nearest' });
+    find.setAttribute('aria-activedescendant', rows[picked].id);
+  }
+});
+document.addEventListener('pointerdown', event => !event.target.closest('.finder') && closeFinder());
+document.addEventListener('paste', event => {
+  if (!app.key || document.body.classList.contains('locked')) return;
+  if (checkCopied(event.clipboardData.getData('text'))) event.preventDefault();
+});
+document.addEventListener('keydown', event => {
+  if (event.key === '/' && !event.target.matches('input, select, textarea') && !$('detail').open) {
+    event.preventDefault();
+    find.focus();
+  }
+});
+
+/* ---------- Routing. The hash never reaches the server. ---------- */
+
+const views = { overview: ['Overview', overview], stash: ['Stash', stash], uniques: ['Uniques', uniques], gear: ['Gear up', gear], activity: ['Activity', activity] };
+const hash = () => new URLSearchParams(location.hash.slice(1));
+const link = params => `#${new URLSearchParams(params)}`;
+const go = params => {
+  if (location.hash === link(params)) route();
+  else location.hash = link(params);
+};
+const currentView = () => (Object.hasOwn(views, hash().get('view')) ? hash().get('view') : 'overview');
+
+function render() {
+  if (!app.events.length && !app.log.length) return;
+  const view = currentView();
+  const nav = document.querySelector('.tabs');
+  nav.replaceChildren(...Object.entries(views).map(([id, [label]]) => h('a', { href: link({ view: id }), 'aria-current': id === view && 'page' }, label)));
+  const focused = document.activeElement?.id;
+  const caret = document.activeElement?.selectionStart;
+  $('main').replaceChildren(views[view][1]());
+  if (focused && focused !== 'find' && $(focused) && document.activeElement !== $(focused)) {
+    $(focused).focus({ preventScroll: true });
+    if (typeof caret === 'number') $(focused).setSelectionRange?.(caret, caret);
+  }
+  freshness();
+}
+
+function route() {
+  const params = hash();
+  if (params.get('key')) {
+    void load(params.get('key'));
+    return;
+  }
+  if (params.has('tab')) ui.tab = params.get('tab');
+  if (!app.log.length) return;
+  render();
+  scrollTo(0, 0);
+  hideTip();
+}
+
+function freshness() {
+  const last = app.events.at(-1)?.time;
+  const uploaded = Date.parse(app.market?.stashAt ?? '');
+  const age = Date.now() - (uploaded || last);
+  $('fresh').classList.toggle('stale', age > 36 * 3_600_000);
+  $('fresh').replaceChildren(h('b', null, uploaded ? `Stash read ${ago(uploaded)}` : `Last movement ${ago(last)}`), app.market ? `Prices ${ago(Date.parse(app.market.at))}` : 'Prices unavailable');
+  $('fresh').title = `Last movement ${new Date(last).toLocaleString()}`;
+}
+
+/* ---------- Loading and live updates ---------- */
+
+async function decrypt(bytes, encoded) {
+  if (!/^[A-Za-z\d_-]{43}$/.test(encoded)) throw new Error('That key isn’t complete. It should be 43 characters.');
+  const keyBytes = Uint8Array.from(atob(encoded.replace(/-/g, '+').replace(/_/g, '/') + '='), c => c.charCodeAt(0));
+  const key = await crypto.subtle.importKey('raw', keyBytes, 'AES-GCM', false, ['decrypt']);
+  let gzip;
+  try {
+    gzip = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: bytes.slice(0, 12) }, key, bytes.slice(12));
+  } catch {
+    throw new Error('That key doesn’t open this stash. Check it and try again.');
+  }
+  return new Response(new Blob([gzip]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
+}
+
+async function fetchMarket() {
+  try {
+    const response = await fetch('market.json', { cache: 'no-cache' });
+    if (!response.ok) return null;
+    const market = await response.json();
+    return market?.rates && market.items && market.uniques && market.bases ? market : null;
+  } catch {
+    return null;
+  }
+}
+
+async function fetchLog(key) {
+  const response = await fetch('stash.csv.gz.enc', { cache: 'no-cache' });
+  if (!response.ok) throw new Error('No stash has been published yet.');
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)).join();
+  if (digest === app.digest && key === app.key) return null;
+  return { digest, log: parseLog(await decrypt(bytes, key)) };
+}
+
+let attempt = 0;
+async function load(key) {
+  const current = ++attempt;
+  const button = document.querySelector('#unlock button');
+  $('status').textContent = 'Opening the stash…';
+  button.disabled = true;
+  try {
+    const [data, market] = await Promise.all([fetchLog(key), app.market ?? fetchMarket()]);
+    if (current !== attempt) return;
+    app.market = market;
+    if (data) Object.assign(app, data, { key });
+    const saved = store.set('key', key);
+    const params = hash();
+    // Keep the key out of the address bar, unless this browser can't remember it.
+    if (params.has('key') && saved) {
+      params.delete('key');
+      history.replaceState(null, '', params.size ? `#${params}` : location.pathname + location.search);
+    }
+    $('key').value = '';
+    recompute();
+    trackVisit();
+    document.body.classList.remove('locked');
+    for (const node of [$('main'), document.querySelector('.tabs'), document.querySelector('.finder'), document.querySelector('.member-tools')]) node.hidden = false;
+    if (params.has('tab')) ui.tab = params.get('tab');
+    render();
+  } catch (error) {
+    if (current === attempt) {
+      $('status').textContent = error.message;
+      if (app.log.length) toast(error.message);
+    }
+  } finally {
+    if (current === attempt) button.disabled = false;
+  }
+}
+
+let marketChecked = Date.now();
+async function refresh() {
+  if (!app.key || document.hidden) return;
+  const current = attempt;
+  try {
+    let changed = false;
+    const data = await fetchLog(app.key);
+    if (current !== attempt) return;
+    if (data || Date.now() - marketChecked > MARKET_POLL) {
+      marketChecked = Date.now();
+      const market = await fetchMarket();
+      if (current !== attempt) return;
+      if (market && market.at + market.stashAt !== (app.market?.at ?? '') + app.market?.stashAt) {
+        app.market = market;
+        changed = true;
+      }
+    }
+    if (data) {
+      const known = new Set(app.log.map(entry => entry.id));
+      const before = app.events.at(-1)?.time ?? 0;
+      if (app.since === null) app.since = before;
+      Object.assign(app, data);
+      recompute();
+      announce(app.events.filter(event => !known.has(event.id) && event.who !== me));
+      changed = true;
+    } else if (changed) recompute();
+    trackVisit();
+    // Don't pull the page out from under an open item or an open menu.
+    if (changed && document.activeElement?.tagName !== 'SELECT') render();
+    else freshness();
+  } catch {
+    // Keep showing the last good copy and try again at the next poll.
+  }
+}
+
+function announce(events) {
+  for (const who of new Set(events.map(event => event.who))) {
+    const net = netByName(events.filter(event => event.who === who));
+    const names = [...net].filter(([, delta]) => delta > 0).sort((a, b) => app.catalog.value(...b) - app.catalog.value(...a)).map(([name]) => name);
+    if (names.length) toast(`${shortName(who)} added ${names.slice(0, 3).join(', ')}${names.length > 3 ? ` and ${names.length - 3} more` : ''}`);
+  }
+  const arrived = events.filter(event => event.delta > 0 && watched.has(watchId(app.catalog.item(event.name))));
+  for (const event of arrived) toast(`On your watch list: ${event.name} is in ${event.tab}`);
+}
+
+$('unlock').addEventListener('submit', event => {
+  event.preventDefault();
+  const typed = $('key').value.trim();
+  void load(/[#&]key=([^&]+)/.exec(typed)?.[1] ?? typed);
+});
+$('invite').addEventListener('click', () => copy(`${location.origin}${location.pathname}#key=${app.key}`, 'Copied. Anyone with this link can read the stash.'));
+$('forget').addEventListener('click', () => {
+  store.remove('key');
+  location.hash = '';
+  location.reload();
+});
+addEventListener('hashchange', route);
+document.addEventListener('visibilitychange', () => void refresh());
+setInterval(() => void refresh(), DATA_POLL);
+
+const startKey = hash().get('key') || store.get('key');
+if (startKey) void load(startKey);

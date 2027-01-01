@@ -1,1 +1,9 @@
 Dashboard: https://master3243.github.io/poe2-guild-stash-tracker/
+
+- `export.cmd` reads new guild stash history and publishes it, encrypted.
+- `src-market/build.mjs` fetches public prices and item data. The deploy runs it on every push, every publish, and every three hours.
+- `site/model.mjs` replays the history to work out what is in the stash now. `node --test tests/` checks it.
+
+To try the site locally, run `node src-market/build.mjs site/market.json`, put a `stash.csv.gz.enc` in `site/`, and serve that folder.
+
+Prices come from [poe.ninja](https://poe.ninja/poe2/economy). Item data and icons come from [RePoE](https://repoe-fork.github.io/poe2/) and the Path of Exile CDN. The font is Alegreya (SIL Open Font License). This project isn't affiliated with or endorsed by Grinding Gear Games.

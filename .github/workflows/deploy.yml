@@ -3,6 +3,9 @@ name: Publish guild stash dashboard
 on:
   push:
     branches: [main]
+  schedule:
+    # Refresh prices every three hours.
+    - cron: '17 */3 * * *'
   workflow_dispatch:
     inputs:
       asset_sha256:
@@ -27,21 +30,32 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: actions/configure-pages@v6
+        id: pages
       - name: Download and verify encrypted data
         env:
           GH_TOKEN: ${{ github.token }}
           EXPECTED: ${{ inputs.asset_sha256 }}
         shell: bash
         run: |
-          # publish.mjs passes the hash. A push has none, so use the one GitHub
-          # recorded for the Release asset.
-          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+          # publish.mjs passes the hash. Other runs have none, so they use the one
+          # GitHub recorded for the Release asset.
+          if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch ]]; then
             EXPECTED=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/stash-data" \
               --jq '.assets[] | select(.name == "stash.csv.gz.enc") | .digest | ltrimstr("sha256:")')
           fi
           [[ "$EXPECTED" =~ ^[0-9a-f]{64}$ ]]
           gh release download stash-data --pattern stash.csv.gz.enc --dir site
           echo "$EXPECTED  site/stash.csv.gz.enc" | sha256sum --check
+      - name: Fetch prices and item data
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LIVE: ${{ steps.pages.outputs.base_url }}/market.json
+        run: |
+          STASH_AT=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/stash-data" \
+            --jq '.assets[] | select(.name == "stash.csv.gz.enc") | .updated_at')
+          export STASH_AT
+          # If the price feed is down, this reuses the prices already on the site.
+          node src-market/build.mjs site/market.json "$LIVE"
       - uses: actions/upload-pages-artifact@v5
         with:
           path: site

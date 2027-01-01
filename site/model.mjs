@@ -1,0 +1,264 @@
+// Turns the movement log into what the guild owns. No DOM and no network here.
+
+const MINUTE = 60_000;
+const SESSION_GAP = 20 * MINUTE;
+const REHOUSE_GAP = 15 * MINUTE;
+
+export function csvRows(text) {
+  const rows = [];
+  let row = [];
+  let field = '';
+  let quoted = false;
+  text = text.replace(/^\uFEFF/, '');
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === '"') {
+      if (quoted && text[i + 1] === '"') {
+        field += '"';
+        i++;
+      } else {
+        quoted = !quoted;
+      }
+    } else if (!quoted && (c === ',' || c === '\n')) {
+      row.push(c === '\n' ? field.replace(/\r$/, '') : field);
+      field = '';
+      if (c === '\n') {
+        rows.push(row);
+        row = [];
+      }
+    } else {
+      field += c;
+    }
+  }
+  if (quoted) throw new Error('Invalid CSV.');
+  if (field || row.length) rows.push([...row, field]);
+  return rows;
+}
+
+export function parseStack(text) {
+  const match = /^(\d[\d,.\s]*)[×x]\s+(.+)$/.exec(text);
+  return match ? { qty: Number(match[1].replace(/\D/g, '')), name: match[2] } : { qty: 1, name: text };
+}
+
+export function parseLog(text) {
+  const [head, ...rows] = csvRows(text);
+  const at = Object.fromEntries(['Date', 'Id', 'League', 'Account', 'Action', 'Stash', 'Item', 'X', 'Y']
+    .map(name => [name, head?.indexOf(name) ?? -1]));
+  if (Object.values(at).includes(-1)) throw new Error('The upload is missing stash columns.');
+  return rows.map(row => ({
+    id: row[at.Id], time: Date.parse(row[at.Date]), league: row[at.League], who: row[at.Account],
+    action: row[at.Action], tab: row[at.Stash], ...parseStack(row[at.Item]), x: Number(row[at.X]) || 0, y: Number(row[at.Y]) || 0,
+  })).sort((a, b) => a.time - b.time || (BigInt(a.id) < BigInt(b.id) ? -1 : 1));
+}
+
+// The log gives the stack size after each change, so replaying it gives the
+// current contents and the size of every change. Unique tabs reuse one slot
+// number for many items, so a slot is only unique together with an item name.
+export function replay(log) {
+  const slots = new Map();
+  const carried = new Map();
+  const events = log.map(entry => {
+    const key = JSON.stringify([entry.league, entry.tab, entry.x, entry.y, entry.name]);
+    const hand = JSON.stringify([entry.who, entry.name]);
+    const before = slots.get(key);
+    const event = { ...entry, delta: 0, known: true };
+    if (entry.action === 'removed') {
+      event.delta = -(before?.qty ?? entry.qty);
+      event.known = Boolean(before);
+      slots.delete(key);
+      if (before) carried.set(hand, { by: before.by, since: before.since, time: entry.time });
+    } else {
+      // A change to a stack that was there before the log began has no known size.
+      event.known = Boolean(before) || entry.action === 'added';
+      event.delta = event.known ? entry.qty - (before?.qty ?? 0) : 0;
+      // Moving an item to another slot logs a removal and an addition.
+      // Keep crediting the member who first brought it.
+      const moved = carried.get(hand);
+      const origin = before ?? (moved && entry.time - moved.time <= REHOUSE_GAP ? moved : null);
+      carried.delete(hand);
+      slots.set(key, {
+        key, league: entry.league, tab: entry.tab, name: entry.name, qty: entry.qty, x: entry.x, y: entry.y,
+        by: origin?.by ?? entry.who, since: origin?.since ?? entry.time, touched: entry.time,
+      });
+    }
+    return event;
+  });
+  return { events, slots: [...slots.values()] };
+}
+
+// One sitting at the stash, with reshuffling cancelled out.
+export function sessions(events) {
+  const open = new Map();
+  const all = [];
+  for (const event of events) {
+    let session = open.get(event.who);
+    if (!session || event.time - session.end > SESSION_GAP) {
+      session = { who: event.who, start: event.time, end: event.time, events: [], net: new Map(), tabs: new Set() };
+      open.set(event.who, session);
+      all.push(session);
+    }
+    session.end = event.time;
+    session.events.push(event);
+    session.tabs.add(event.tab);
+    session.net.set(event.name, (session.net.get(event.name) ?? 0) + event.delta);
+  }
+  for (const session of all) {
+    for (const [name, delta] of session.net) if (!delta) session.net.delete(name);
+  }
+  return all.sort((a, b) => b.end - a.end);
+}
+
+export function netByName(events) {
+  const net = new Map();
+  for (const event of events) net.set(event.name, (net.get(event.name) ?? 0) + event.delta);
+  for (const [name, delta] of net) if (!delta) net.delete(name);
+  return net;
+}
+
+const gemPattern = /^Uncut (Skill|Spirit|Support) Gem \(Level (\d+)\)$/;
+export function gemInfo(name) {
+  const match = gemPattern.exec(name);
+  return match && { kind: match[1], level: Number(match[2]) };
+}
+
+// Character level needed to use each skill gem level.
+const gemLevels = [0, 1, 3, 6, 10, 14, 18, 22, 26, 31, 36, 41, 46, 52, 58, 64, 66, 72, 78, 84, 90];
+export const gemRequirement = level => gemLevels[level] ?? 90;
+export const bestGemLevel = character => gemLevels.findLastIndex(level => level <= character);
+
+export function tabLayout(items, rarity) {
+  const share = test => items.filter(test).length / (items.length || 1);
+  if (share(item => gemInfo(item.name)) > 0.8) return 'gems';
+  if (share(item => rarity(item.name) === 'unique') > 0.8) return 'uniques';
+  const width = Math.max(...items.map(item => item.x));
+  const height = Math.max(...items.map(item => item.y));
+  if (height > 0 && width < 24 && height < 24) return width < 12 && height < 12 ? 'grid12' : 'grid24';
+  return 'slots';
+}
+
+const groups = {
+  Currency: 'Currency', Fragments: 'Fragments', Abyss: 'Abyss', UncutGems: 'Uncut gems', LineageSupportGems: 'Lineage gems',
+  Essences: 'Essences', SoulCores: 'Soul cores', Idols: 'Idols', Runes: 'Runes', Ritual: 'Omens', Expedition: 'Expedition',
+  Delirium: 'Delirium', Breach: 'Breach', Verisium: 'Verisium',
+};
+const gearClasses = /^(Body Armour|Helmet|Gloves|Boots|TowerShield|CrestShield|Buckler|Targe|Focus|Quiver|Ring|Amulet|Belt|Talisman|Crossbow|Bow|Spear|Flail|Claw|Dagger|Wand|Staff|Warstaff|Sceptre|Jewel|TrapTool|.*(Sword|Axe|Mace)|.*Flask|Relic|TowerAugmentation)$/;
+const classNames = {
+  TowerShield: 'Tower shield', CrestShield: 'Crest shield', Warstaff: 'Quarterstaff', StackableCurrency: 'Currency', SoulCore: 'Socketable',
+  MapFragment: 'Fragment', UltimatumKey: 'Trial key', ItemisedSanctum: 'Trial key', UtilityFlask: 'Charm', LifeFlask: 'Life flask',
+  ManaFlask: 'Mana flask', TowerAugmentation: 'Tablet', Map: 'Waystone',
+};
+
+// Looks an item name up in the market data.
+export function createCatalog(market) {
+  const uniques = new Map();
+  const byName = new Map();
+  for (const unique of market?.uniques ?? []) {
+    uniques.set(`${unique.n} ${unique.b}`, unique);
+    byName.set(unique.n, [...byName.get(unique.n) ?? [], unique]);
+  }
+  for (const variants of byName.values()) variants.sort((a, b) => a.l - b.l || a.p - b.p);
+  const bases = market?.bases ?? {};
+  const prices = market?.items ?? {};
+  const exalted = market?.rates?.exalted ?? null;
+  const baseNames = Object.keys(bases).filter(name => gearClasses.test(bases[name][0])).sort((a, b) => b.length - a.length);
+  const cache = new Map();
+
+  function describe(name) {
+    const unique = uniques.get(name) ?? uniqueByPrefix(name);
+    if (unique) {
+      return {
+        name, title: unique.n, base: unique.b, rarity: 'unique', group: 'Uniques', kind: unique.c, icon: unique.i, w: unique.w, h: unique.h,
+        price: unique.p, trend: unique.t, thin: unique.q < 10, level: unique.l, properties: unique.a, implicit: unique.x ?? [], mods: unique.m, flavour: unique.f,
+      };
+    }
+    let rarity = 'currency';
+    let base = bases[name];
+    let title = name;
+    let baseName = null;
+    if (base && gearClasses.test(base[0])) rarity = 'normal';
+    if (!base) {
+      // "Tainted Emerald Ring of the Meteor" is a magic Emerald Ring.
+      const found = baseNames.find(item => ` ${name} `.includes(` ${item} `));
+      if (found) {
+        base = bases[found];
+        baseName = found;
+        const [prefix, suffix] = name.split(found).map(part => part.trim());
+        rarity = !suffix && prefix.includes(' ') ? 'rare' : 'magic';
+        if (rarity === 'rare') title = prefix;
+      } else {
+        rarity = prices[name] ? 'currency' : 'normal';
+      }
+    }
+    if (gemInfo(name) || /Gem/.test(base?.[0] ?? '')) rarity = 'gem';
+    const [kind, art, w = 1, h = 1, text = ''] = base ?? [];
+    const [price = null, type, trend = null, volume = 0] = prices[name] ?? [];
+    return {
+      name, title, base: rarity === 'rare' ? baseName : null, rarity,
+      group: groups[type] ?? (rarity === 'gem' ? 'Uncut gems' : rarity === 'currency' ? 'Other' : 'Gear'),
+      kind: kind?.startsWith('Uncut') ? 'Uncut gem' : classNames[kind] ?? kind ?? 'Item',
+      icon: art ? `https://repoe-fork.github.io/poe2/${art}.webp` : null,
+      w, h, price, trend, thin: price !== null && volume < 2, level: 0, text, mods: [], implicit: [], properties: [],
+    };
+  }
+
+  function uniqueByPrefix(name) {
+    for (const [unique, variants] of byName) {
+      if (name === unique || name.startsWith(`${unique} `)) {
+        const rest = name.slice(unique.length + 1);
+        if (!rest || bases[rest]) return variants[0];
+      }
+    }
+    return null;
+  }
+
+  function item(name) {
+    if (!cache.has(name)) cache.set(name, describe(name));
+    return cache.get(name);
+  }
+
+  return { exalted, byName, item, league: market?.league ?? null, value: (name, qty = 1) => qty * (item(name).price ?? 0) };
+}
+
+// Stash worth after each movement, at today's prices.
+export function worthSeries(events, slots, value) {
+  const now = slots.reduce((sum, slot) => sum + value(slot.name, slot.qty), 0);
+  let running = now - events.reduce((sum, event) => sum + value(event.name, event.delta), 0);
+  const points = [];
+  for (const event of events) {
+    running += value(event.name, event.delta);
+    if (points.at(-1)?.time === event.time) points.at(-1).worth = running;
+    else points.push({ time: event.time, worth: running });
+  }
+  return points;
+}
+
+export function collection(catalog, slots) {
+  const owned = new Map();
+  for (const slot of slots) {
+    const item = catalog.item(slot.name);
+    if (item.rarity !== 'unique') continue;
+    owned.set(item.title, [...owned.get(item.title) ?? [], slot]);
+  }
+  return [...catalog.byName].map(([name, variants]) => {
+    const held = owned.get(name) ?? [];
+    const shown = variants.find(variant => held.some(slot => slot.name === `${variant.n} ${variant.b}`)) ?? variants[0];
+    return { name, full: `${shown.n} ${shown.b}`, kind: shown.c, level: shown.l, price: Math.min(...variants.map(v => v.p)), held };
+  });
+}
+
+// Text the game copies with Ctrl+C.
+export function parseCopiedItem(text) {
+  const lines = text.replace(/\r/g, '').split('\n').map(line => line.trim());
+  const rarityAt = lines.findIndex(line => line.startsWith('Rarity: '));
+  if (rarityAt < 0) return null;
+  const end = lines.findIndex((line, index) => index > rarityAt && line.startsWith('---'));
+  const title = lines.slice(rarityAt + 1, end < 0 ? undefined : end).filter(Boolean);
+  if (!title.length) return null;
+  const rarity = lines[rarityAt].slice(8).toLowerCase();
+  const stack = lines.find(line => line.startsWith('Stack Size: '));
+  return {
+    rarity, name: title.join(' '), title: title[0],
+    qty: stack ? Number(stack.slice(12).split('/')[0].replace(/\D/g, '')) : 1,
+    unidentified: lines.includes('Unidentified'),
+  };
+}

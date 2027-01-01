@@ -3,50 +3,52 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="color-scheme" content="dark">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; img-src 'self' data: https://web.poecdn.com https://repoe-fork.github.io; base-uri 'none'; form-action 'none'">
   <title>Guild Stash</title>
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="style.css?v=0.3.1">
-  <script src="dashboard.js?v=4" type="module"></script>
+  <link rel="stylesheet" href="style.css?v=0.4.0">
+  <script src="app.mjs?v=0.4.0" type="module"></script>
 </head>
-<body>
-  <main>
-    <header>
-      <h1>Guild Stash</h1>
-      <p id="status" role="status">Open your shared link or enter your key.</p>
-    </header>
-    <form id="unlock">
-      <label for="key">Decryption key</label>
-      <div class="controls">
-        <input id="key" type="password" required autocomplete="off" spellcheck="false">
-        <button>Unlock</button>
-      </div>
-    </form>
-    <section id="dashboard" hidden>
-      <dl class="stats">
-        <div><dt>Movements</dt><dd id="count"></dd></div>
-        <div><dt>Added</dt><dd id="added"></dd></div>
-        <div><dt>Removed</dt><dd id="removed"></dd></div>
-        <div><dt>Modified</dt><dd id="modified"></dd></div>
-      </dl>
-      <div class="table-heading">
-        <h2>Recent movements</h2>
-        <button id="refresh" type="button">Refresh</button>
-      </div>
-      <div class="table-wrap">
-        <table>
-          <thead><tr><th scope="col">Date</th><th scope="col">Account</th><th scope="col">Action</th><th scope="col">Tab</th><th scope="col">Item</th></tr></thead>
-          <tbody id="movements"></tbody>
-        </table>
-      </div>
-    </section>
-  </main>
-  <footer class="site-footer">
-    <a href="https://github.com/master3243/poe2-guild-stash-tracker" aria-label="Guild Stash on GitHub, version 0.3.1" rel="noopener noreferrer" target="_blank">
-      <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false">
-        <path d="M10.226 17.284c-2.965-.36-5.054-2.493-5.054-5.256 0-1.123.404-2.336 1.078-3.144-.292-.741-.247-2.314.09-2.965.898-.112 2.111.36 2.83 1.01.853-.269 1.752-.404 2.853-.404 1.1 0 1.999.135 2.807.382.696-.629 1.932-1.1 2.83-.988.315.606.36 2.179.067 2.942.72.854 1.101 2 1.101 3.167 0 2.763-2.089 4.852-5.098 5.234.763.494 1.28 1.572 1.28 2.807v2.336c0 .674.561 1.056 1.235.786 4.066-1.55 7.255-5.615 7.255-10.646C23.5 6.188 18.334 1 11.978 1 5.62 1 .5 6.188.5 12.545c0 4.986 3.167 9.12 7.435 10.669.606.225 1.19-.18 1.19-.786V20.63a2.9 2.9 0 0 1-1.078.224c-1.483 0-2.359-.808-2.987-2.313-.247-.607-.517-.966-1.034-1.033-.27-.023-.359-.135-.359-.27 0-.27.45-.471.898-.471.652 0 1.213.404 1.797 1.235.45.651.921.943 1.483.943.561 0 .92-.202 1.437-.719.382-.381.674-.718.944-.943"></path>
-      </svg>
-      <small>v0.3.1</small>
-    </a>
+<body class="locked">
+  <header class="top">
+    <a class="brand" href="#view=overview"><img src="favicon.svg" width="34" height="34" alt=""><h1>Guild Stash</h1></a>
+    <div class="finder" hidden>
+      <input id="find" type="search" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="false" aria-controls="found" aria-label="Find an item, or paste one from the game" placeholder="Find an item, or paste one from the game">
+      <div id="found" role="listbox" aria-label="Matching items" hidden></div>
+    </div>
+    <p id="fresh" role="status"></p>
+  </header>
+  <nav class="tabs" aria-label="Sections" hidden></nav>
+
+  <form id="unlock">
+    <img src="favicon.svg" width="112" height="112" alt="">
+    <p id="status" role="status">Open your guild’s invite link, or enter the key.</p>
+    <label for="key">Key</label>
+    <div class="controls">
+      <input id="key" type="password" required autocomplete="off" spellcheck="false">
+      <button class="primary">Open the stash</button>
+    </div>
+    <p class="quiet">The stash is decrypted in your browser. Your key is never sent anywhere.</p>
+  </form>
+
+  <main id="main" hidden></main>
+
+  <footer>
+    <p class="member-tools" hidden>
+      <button id="invite" type="button">Copy invite link</button>
+      <button id="forget" type="button">Forget key on this device</button>
+    </p>
+    <p>
+      <a href="https://github.com/master3243/poe2-guild-stash-tracker" rel="noopener noreferrer" target="_blank">Guild Stash v0.4.0 on GitHub</a>.
+      Prices from <a href="https://poe.ninja/poe2/economy" rel="noopener noreferrer" target="_blank">poe.ninja</a>, item data from <a href="https://repoe-fork.github.io/poe2/" rel="noopener noreferrer" target="_blank">RePoE</a>.
+      This site isn’t affiliated with or endorsed by Grinding Gear Games.
+    </p>
   </footer>
+
+  <div id="tip" role="tooltip" hidden></div>
+  <dialog id="detail" aria-label="Item details"></dialog>
+  <div id="toasts" role="status" aria-live="polite"></div>
 </body>
 </html>
