@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { bestGemLevel, collection, contributions, createCatalog, netByName, ownership, parseCopiedItem, parseLog, parseStack, replay, sessions, tabLayout } from '../site/model.mjs';
+import { bestGemLevel, classWeapons, collection, contributions, createCatalog, gearGroup, netByName, ownership, parseCopiedItem, parseLog, parseStack, replay, sessions, suits, tabLayout } from '../site/model.mjs';
 
 const head = '\uFEFFDate,Id,League,Account,Action,Stash,Item,X,Y\r\n';
 let nextId = 10;
@@ -158,6 +158,13 @@ test('catalog reads rarities', () => {
   assert.equal(rarity('Old Boots'), 'normal');
   assert.equal(catalog.value('Exalted Orb', 50), 0.5);
   assert.equal(createCatalog(null).value('Exalted Orb', 50), 0);
+});
+
+test('a class hides the weapons of the others and nothing else', () => {
+  assert.equal(Object.keys(classWeapons).length, 10);
+  assert.deepEqual(['Bow', 'Quiver', 'Spear', 'Flail', 'Helmet', 'Tower Shield', 'Ring'].filter(kind => suits('Ranger', kind)), ['Bow', 'Quiver', 'Helmet', 'Tower Shield', 'Ring']);
+  assert.ok(suits('', 'Spear'));
+  assert.deepEqual(['Staff', 'Focus', 'Amulet'].map(gearGroup), ['Weapons', 'Armour', 'Everything else']);
 });
 
 test('collection counts a unique once across its bases', () => {

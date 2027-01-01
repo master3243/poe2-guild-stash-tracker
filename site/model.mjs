@@ -310,6 +310,17 @@ export function ownership(events, slots, value) {
   return { series: points, pools };
 }
 
+// The game lets anyone use any weapon. These are the ones each class is built around.
+export const classWeapons = {
+  Druid: ['Talisman', 'Staff'], Duelist: ['One Hand Sword', 'Two Hand Sword'], Huntress: ['Spear'], Mercenary: ['Crossbow'],
+  Monk: ['Quarterstaff'], Ranger: ['Bow', 'Quiver'], Shadow: ['Dagger', 'Trap'], Sorceress: ['Staff', 'Wand'],
+  Warrior: ['One Hand Mace', 'Two Hand Mace'], Witch: ['Wand', 'Sceptre', 'Staff'],
+};
+const weaponKinds = new Set([...Object.values(classWeapons).flat(), 'One Hand Axe', 'Two Hand Axe', 'Flail', 'Claw']);
+const armourKinds = new Set(['Body Armour', 'Helmet', 'Gloves', 'Boots', 'Tower Shield', 'Crest Shield', 'Buckler', 'Targe', 'Focus']);
+export const gearGroup = kind => (weaponKinds.has(kind) ? 'Weapons' : armourKinds.has(kind) ? 'Armour' : 'Everything else');
+export const suits = (name, kind) => !classWeapons[name] || !weaponKinds.has(kind) || classWeapons[name].includes(kind);
+
 export function collection(catalog, slots) {
   const owned = new Map();
   for (const slot of slots) {

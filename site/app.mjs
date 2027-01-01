@@ -1,6 +1,6 @@
 import {
-  bestGemLevel, collection, contributions, createCatalog, gemInfo, gemRequirement, netByName, ownership, parseCopiedItem, parseStash, replay, sessions, tabLayout,
-} from './model.mjs?v=0.5.24';
+  bestGemLevel, classWeapons, collection, contributions, createCatalog, gearGroup, gemInfo, gemRequirement, netByName, ownership, parseCopiedItem, parseStash, replay, sessions, suits, tabLayout,
+} from './model.mjs?v=0.5.25';
 
 const $ = id => document.getElementById(id);
 const DATA_POLL = 60_000;
@@ -151,7 +151,7 @@ async function copy(text, message) {
 
 const app = { key: null, digest: null, market: null, catalog: createCatalog(null), log: [], events: [], slots: [], since: null, guildMotto: '' };
 const ui = {
-  tab: null, stashFilter: '', show: 'missing', kind: '', sort: 'price', limit: 60, level: Number(store.get('level')) || 30,
+  tab: null, stashFilter: '', show: 'missing', kind: '', role: store.get('class') ?? '', sort: 'price', limit: 60, level: Number(store.get('level')) || 30,
   who: '', where: '', direction: '', feedFilter: '', feedLimit: 20, period: 'all', from: '', to: '', money: '',
 };
 const watched = new Set(store.json('watch', []));
@@ -733,10 +733,27 @@ function uniques() {
   const all = app.collection;
   if (!all.length) return h('section', { class: 'panel' }, h('h2', null, 'Unique collection'), h('p', null, 'The unique list could not be loaded. Try again later.'));
   const owned = all.filter(entry => entry.held.length);
-  const kinds = [...new Set(all.map(entry => entry.kind))].sort();
+  const suited = all.filter(entry => suits(ui.role, entry.kind));
+  const kinds = [...new Set(suited.map(entry => entry.kind))].sort();
+  if (!kinds.includes(ui.kind)) ui.kind = '';
   const sorts = { price: (a, b) => a.price - b.price, dear: (a, b) => b.price - a.price, level: (a, b) => a.level - b.level, name: (a, b) => a.name.localeCompare(b.name), newest: (a, b) => (b.held[0]?.since ?? 0) - (a.held[0]?.since ?? 0) };
-  const scope = all.filter(entry => !ui.kind || entry.kind === ui.kind);
+  const scope = suited.filter(entry => !ui.kind || entry.kind === ui.kind);
   const list = scope.filter(entry => ui.show === 'all' || (ui.show === 'owned') === Boolean(entry.held.length)).sort(sorts[ui.sort]);
+  const groups = ['Weapons', 'Armour', 'Everything else'];
+  // With a class chosen its weapons come first, then the armour.
+  if (classWeapons[ui.role]) list.sort((a, b) => groups.indexOf(gearGroup(a.kind)) - groups.indexOf(gearGroup(b.kind)));
+  const shown = list.slice(0, ui.limit);
+  const tile = entry => h('div', { class: `tile tall${entry.held.length ? '' : ' missing'}` },
+    cell(entry.held[0]?.name ?? entry.full, { qty: entry.held.length, isNew: entry.held.some(slot => fresh(slot.since)) }),
+    h('span', { class: entry.held.length ? 'name-unique' : '', 'data-item': entry.held[0]?.name ?? entry.full }, entry.name),
+    entry.held.length ? h('div', { class: 'from' }, giverNames(givers(app.catalog.item(entry.held[0].name)), 2)) : h('small', null, money(entry.price)));
+  const section = group => {
+    const part = shown.filter(entry => gearGroup(entry.kind) === group);
+    const whole = scope.filter(entry => gearGroup(entry.kind) === group);
+    return part.length > 0 && h('section', { class: 'gear-group' },
+      h('div', { class: 'head' }, h('h3', null, group === 'Weapons' ? `${ui.role} weapons` : group), h('p', { class: 'quiet' }, `${whole.filter(entry => entry.held.length).length} of ${whole.length} found`)),
+      h('div', { class: 'tiles' }, part.map(tile)));
+  };
   const set = (name, value) => { ui[name] = value; ui.limit = 60; render(); };
   const missingCost = scope.filter(entry => !entry.held.length).reduce((sum, entry) => sum + entry.price, 0);
   return h('section', { class: 'panel' },
@@ -744,17 +761,15 @@ function uniques() {
     h('div', { class: 'progress' }, h('i', { vars: { '--part': percent(owned.length / all.length) } })),
     h('div', { class: 'filters' },
       segments('Show', ui.show, [['missing', 'Missing'], ['owned', 'Found'], ['all', 'All']], value => set('show', value)),
+      select('Class', ui.role, [['', 'Any class'], ...Object.keys(classWeapons).map(name => [name, name])], value => { store.set('class', value); set('role', value); }),
       select('Type', ui.kind, [['', 'All types'], ...kinds.map(kind => {
         const part = all.filter(entry => entry.kind === kind);
         return [kind, `${kind} (${part.filter(entry => entry.held.length).length}/${part.length})`];
       })], value => set('kind', value)),
       select('Sort by', ui.sort, [['price', 'Cheapest'], ['dear', 'Most valuable'], ['level', 'Level'], ['name', 'Name'], ['newest', 'Newest find']], value => set('sort', value)),
       ui.show === 'missing' && list.length > 0 && h('button', { type: 'button', onclick: () => copy(list.map(entry => entry.name).join('\n'), `Copied ${plural(list.length, 'name')}.`) }, 'Copy this list')),
-    ui.show === 'missing' && h('p', { class: 'quiet' }, `${plural(list.length, 'unique')} to go${ui.kind ? ` in ${ui.kind}` : ''}. Buying them all would cost about `, money(missingCost), '.'),
-    h('div', { class: 'tiles' }, list.slice(0, ui.limit).map(entry => h('div', { class: `tile tall${entry.held.length ? '' : ' missing'}` },
-      cell(entry.held[0]?.name ?? entry.full, { qty: entry.held.length, isNew: entry.held.some(slot => fresh(slot.since)) }),
-      h('span', { class: entry.held.length ? 'name-unique' : '', 'data-item': entry.held[0]?.name ?? entry.full }, entry.name),
-      entry.held.length ? h('div', { class: 'from' }, giverNames(givers(app.catalog.item(entry.held[0].name)), 2)) : h('small', null, money(entry.price))))),
+    ui.show === 'missing' && h('p', { class: 'quiet' }, `${plural(list.length, 'unique')} to go${ui.kind ? ` in ${ui.kind}` : ''}${ui.role ? ` for a ${ui.role}` : ''}. Buying them all would cost about `, money(missingCost), '.'),
+    classWeapons[ui.role] ? groups.map(section) : h('div', { class: 'tiles' }, shown.map(tile)),
     !list.length && h('p', null, 'Nothing here.'),
     list.length > ui.limit && h('p', null, h('button', { type: 'button', onclick: () => { ui.limit += 120; render(); } }, `Show more (${count(list.length - ui.limit)} left)`)));
 }
