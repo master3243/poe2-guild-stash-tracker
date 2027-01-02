@@ -7,9 +7,9 @@ import { gzipSync } from 'node:zlib';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
-const output = join(root, 'exported');
+export const output = join(root, 'exported');
 const repo = 'master3243/poe2-guild-stash-tracker';
-const site = 'https://master3243.github.io/poe2-guild-stash-tracker/';
+export const site = 'https://master3243.github.io/poe2-guild-stash-tracker/';
 const tag = 'stash-data';
 const asset = 'stash.csv.gz.enc';
 const configPath = join(output, 'config.json');
@@ -39,7 +39,7 @@ function save(path, data) {
   renameSync(temp, path);
 }
 
-function loadConfig() {
+export function loadConfig() {
   let config;
   try {
     config = JSON.parse(readFileSync(configPath, 'utf-8').replace(/^\uFEFF/, ''));
@@ -52,7 +52,7 @@ function loadConfig() {
   return config;
 }
 
-function saveConfig(config) {
+export function saveConfig(config) {
   save(configPath, JSON.stringify(config, null, 2) + '\n');
 }
 

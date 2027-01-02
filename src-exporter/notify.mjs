@@ -1,0 +1,88 @@
+// Posts to Discord how much each member's contributions changed since the last
+// message. Runs after every sync. Without a webhook in exported/config.json it
+// does nothing, and a failure only prints a line, so it never stops a sync.
+import { readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { createCatalog, netByName, parseLog, replay } from '../site/model.mjs';
+import { loadConfig, output, saveConfig, site } from './publish.mjs';
+
+const HOUR = 60 * 60_000;
+const MAX_LENGTH = 2000;
+const webhookPattern = /^https:\/\/(?:(?:ptb|canary)\.)?discord(?:app)?\.com\/api\/(?:v\d+\/)?webhooks\/\d+\/[\w-]+$/;
+
+// The same units as the site: divines from one up, exalted orbs below that.
+export function amountText(divine, exalted) {
+  const size = Math.abs(divine);
+  const [value, unit] = size >= 1 ? [size, 'div'] : [size * exalted, 'ex'];
+  if (value < 0.1) return null;
+  return `${divine < 0 ? '−' : '+'}${value.toLocaleString('en-US', { maximumFractionDigits: value < 10 ? 1 : 0 })} ${unit}`;
+}
+
+const plainName = account => account.replace(/#\d+$/, '').replace(/[\\*_~`|<>[\]()#@:-]/g, '\\$&');
+
+// What to do after a sync: null for nothing, otherwise the newest movement's id
+// to remember, with the message to post unless this is the first time.
+export function nextUpdate(log, lastId, market, now = Date.now()) {
+  const newest = log.at(-1);
+  if (!newest) return null;
+  const last = log.findIndex(entry => entry.id === lastId);
+  // Start from here instead of posting everything from before.
+  if (last < 0) return { id: newest.id };
+  if (last === log.length - 1 || now - log[last].time <= HOUR) return null;
+
+  const catalog = createCatalog(market);
+  if (!catalog.exalted) throw new Error('prices are not available');
+  const events = replay(log).events.slice(last + 1);
+  const lines = [...new Set(events.map(event => event.who))].map(who => {
+    const net = netByName(events.filter(event => event.who === who));
+    return { who, worth: [...net].reduce((sum, [name, delta]) => sum + catalog.value(name, delta), 0) };
+  }).sort((a, b) => b.worth - a.worth)
+    .map(({ who, worth }) => [who, amountText(worth, catalog.exalted)])
+    .filter(([, text]) => text)
+    .map(([who, text]) => `${plainName(who)} **${text}**`);
+  // Moving things around changes nobody's total. It is counted again next time.
+  if (!lines.length) return null;
+
+  let text = `Contributions since <t:${Math.floor(log[last].time / 1000)}:f>`;
+  for (const [index, line] of lines.entries()) {
+    const rest = `\nand ${lines.length - index} more`;
+    if (text.length + line.length + 1 + rest.length > MAX_LENGTH) {
+      text += rest;
+      break;
+    }
+    text += `\n${line}`;
+  }
+  return { id: newest.id, text };
+}
+
+async function main() {
+  const config = loadConfig();
+  const webhook = config.discord_webhook_url;
+  if (!webhook) return;
+  if (typeof webhook !== 'string' || !webhookPattern.test(webhook)) throw new Error('discord_webhook_url in exported/config.json is not a Discord webhook URL');
+
+  const log = parseLog(readFileSync(join(output, 'stash.csv'), 'utf-8'));
+  const request = async (what, url, options) => {
+    const response = await fetch(url, { ...options, signal: AbortSignal.timeout(15_000) })
+      .catch(() => { throw new Error(`could not reach ${what}`); });
+    if (!response.ok) throw new Error(`${what} returned HTTP ${response.status}`);
+    return response;
+  };
+  const market = await (await request('the price list', new URL('market.json', site), { cache: 'no-store' })).json();
+  const update = nextUpdate(log, config.last_discord_item_id, market);
+  if (!update) return;
+  if (update.text) {
+    await request('Discord', webhook, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content: update.text, allowed_mentions: { parse: [] } }),
+    });
+  }
+  saveConfig({ ...config, last_discord_item_id: update.id });
+  console.log(update.text ? 'Discord: posted an update' : 'Discord: updates start with the next movement');
+}
+
+if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
+  main().catch(error => console.log(`Discord: no update, ${error.message}`));
+}

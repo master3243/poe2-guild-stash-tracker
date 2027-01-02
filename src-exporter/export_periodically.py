@@ -11,15 +11,16 @@ import time
 from ctypes import windll
 from datetime import datetime, timezone
 
-from sync_guild_stash import ROOT, SYNC_COUNT_PREFIX, SYNC_PINGS_PREFIX, ExportError, ExportResult, SanityError, exclusive_lock, load_json
+from sync_guild_stash import ROOT, SYNC_COUNT_PREFIX, SYNC_PINGS_PREFIX, ExportError, ExportResult, SanityError, exclusive_lock, load_json, warn_without_discord
 
 # Time since the last stash movement in seconds, and the minutes between syncs until then.
 INTERVALS = (
     (2 * 3600, 5),
-    (24 * 3600, 30),
-    (7 * 24 * 3600, 6 * 60),
 )
-MAX_INTERVAL = 24 * 60
+MAX_INTERVAL = 30
+# Minutes to wait after each failed sync in a row. The last one repeats.
+RETRY_INTERVALS = (5, 10, 20, 30)
+GIVE_UP_SECONDS = 24 * 3600
 MAX_JITTER = 0.15
 SKIP_CHANCE = 0.05
 LOG_NAME = "sync.log"
@@ -150,7 +151,8 @@ def run_export(root, progress):
 
     if result in (ExportResult.UNCHANGED, ExportResult.UPDATED):
         if count is not None:
-            return result, count, pings, ""
+            discord = next((line for line in lines if line.startswith("Discord: ")), "")
+            return result, count, pings, discord
         return ExportResult.FAILED, None, pings, "Exporter did not report its movement count."
     if result == ExportResult.CANCELLED:
         return result, count, pings, "Cancelled"
@@ -169,8 +171,11 @@ def monitor_exports(root):
     output = root / "exported"
     output.mkdir(parents=True, exist_ok=True)
     with exclusive_lock(output / ".periodic.lock", "Periodic export is already running."):
+        warn_without_discord(root)
         deadline = time.monotonic()
         manual = False
+        failures = 0
+        failing_since = None
         line = ConsoleLine()
         while True:
             started = datetime.now()
@@ -196,6 +201,21 @@ def monitor_exports(root):
                 while msvcrt.kbhit():
                     msvcrt.getwch()
 
+            if result == ExportResult.FAILED:
+                # Often the internet or a website being down, which passes by itself.
+                failing_since = failing_since or time.monotonic()
+                if time.monotonic() - failing_since < GIVE_UP_SECONDS:
+                    delay = RETRY_INTERVALS[min(failures, len(RETRY_INTERVALS) - 1)] * 60
+                    failures += 1
+                    deadline = time.monotonic() + delay
+                    update(f"{details} | Trying again in {format_delay(delay)}", count, pings, final=True)
+                    try:
+                        manual = wait_for_poll(deadline, line)
+                    except KeyboardInterrupt:
+                        line.clear()
+                        return 0
+                    continue
+
             if result not in (ExportResult.UNCHANGED, ExportResult.UPDATED):
                 update(f"{details} | Stopped", count, pings, final=True)
                 if result == ExportResult.CANCELLED:
@@ -204,10 +224,13 @@ def monitor_exports(root):
                 return result
 
             updated = result == ExportResult.UPDATED
-            if not manual or updated:
+            if not manual or updated or failures:
                 deadline = time.monotonic() + next_delay(next_interval(quiet_time(output / "config.json")))
 
-            status = "Published" if updated else "No changes"
+            failures = 0
+            failing_since = None
+
+            status = " | ".join(filter(None, ("Published" if updated else "No changes", details)))
             remaining = format_delay(deadline - time.monotonic())
             update(f"{status} | Next sync in {remaining}", count, pings, final=True)
             try:

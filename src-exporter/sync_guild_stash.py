@@ -276,6 +276,23 @@ def publish_dashboard(root):
         raise ExportError("Local export saved. Publishing did not complete.") from None
 
 
+def notify_discord(root):
+    """Post contribution changes. It prints its own problems and never fails a sync."""
+    try:
+        subprocess.run(["node", str(root / "src-exporter" / "notify.mjs")], check=False)
+    except OSError as error:
+        print(f"Discord: no update, {error}", flush=True)
+
+
+def warn_without_discord(root):
+    try:
+        config = load_json(root / "exported" / "config.json")
+    except SanityError:
+        return  # The sync explains what is wrong with the file.
+    if isinstance(config, dict) and not config.get("discord_webhook_url"):
+        print("WARNING: Discord updates are off. Add discord_webhook_url to exported/config.json to turn them on.\n", flush=True)
+
+
 def sync(root, *, publish=False, publish_only=False, unattended=False):
     output = root / "exported"
     raw_directory = output / "raw"
@@ -307,6 +324,7 @@ def sync(root, *, publish=False, publish_only=False, unattended=False):
         print(csv_path, flush=True)
         if publish:
             publish_dashboard(root)
+            notify_discord(root)
             if unattended and not new_entries:
                 previous = config.get("publication")
                 return 0, load_json(config_path).get("publication") != previous
@@ -316,6 +334,8 @@ def sync(root, *, publish=False, publish_only=False, unattended=False):
 def main():
     options = sys.argv[1:]
     unattended = "--unattended" in options
+    if not unattended:
+        warn_without_discord(ROOT)
     try:
         _, updated = sync(ROOT, publish="--publish" in options, publish_only="--publish-only" in options,
                           unattended=unattended)
