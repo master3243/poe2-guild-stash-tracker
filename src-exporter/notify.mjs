@@ -61,17 +61,18 @@ export function nextUpdate(log, lastId, market, { now = Date.now(), minutes = DE
   if (!members.length) return null;
 
   // The brackets around the link stop Discord from adding a preview of the site.
-  let text = `**Guild update** ([website](<${link}>))`;
+  const footer = `\n[Website](<${link}>)`;
+  let text = '**Guild update:**';
   for (const [index, { who, changes }] of members.entries()) {
     const line = `\n**${plainName(who)}:** ${changes.map(change => `\`${change}\``).join(' ')}`;
     const rest = `\n-# and ${members.length - index} more`;
-    if (text.length + line.length + rest.length > MAX_LENGTH) {
+    if (text.length + line.length + rest.length + footer.length > MAX_LENGTH) {
       text += rest;
       break;
     }
     text += line;
   }
-  return { id: newest.id, text };
+  return { id: newest.id, text: text + footer };
 }
 
 async function main() {

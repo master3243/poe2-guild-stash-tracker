@@ -8,7 +8,7 @@ const market = { rates: { exalted: 100 }, items: { 'Exalted Orb': [0.01, 'Curren
 const start = Date.UTC(2026, 0, 1);
 const read = (...rows) => parseLog('Date,Id,League,Account,Action,Stash,Item,X,Y\n' + rows.map(([minute, who, action, item, x = 0], index) =>
   `${new Date(start + minute * 60_000).toISOString()},${index + 1},L,${who},${action},T,"${item}",${x},0`).join('\n') + '\n');
-const shown = ({ text }) => text.split('\n').slice(1);
+const shown = ({ text }) => text.split('\n').slice(1, -1);
 const at = minute => start + minute * 60_000;
 
 test('the first run only remembers where the log ends', () => {
@@ -26,7 +26,7 @@ test('an update waits for the chosen time, an hour by default, and for something
   assert.equal(nextUpdate(log, '1', market, { now: at(16), minutes: 15 }).id, '4');
   const { id, text } = nextUpdate(log, '1', market, { now: at(61), link: 'https://x.test/#view=activity' });
   assert.equal(id, '4');
-  assert.equal(text, `**Guild update** ([website](<https://x.test/#view=activity>))\n**a:** \`+3div\`\n**b\\_c:** \`−1.5div\``);
+  assert.equal(text, `**Guild update:**\n**a:** \`+3div\`\n**b\\_c:** \`−1.5div\`\n[Website](<https://x.test/#view=activity>)`);
 });
 
 test('uniques are counted when their number changed', () => {
@@ -49,7 +49,7 @@ test('an update needs prices and fits in one message', () => {
   assert.throws(() => nextUpdate(log, '1', null, { now: at(90) }), /prices/);
   const { text } = nextUpdate(log, '1', market, { now: at(90) });
   assert.ok(text.length <= 2000);
-  const more = Number(/\n-# and (\d+) more$/.exec(text)[1]);
+  const more = Number(/\n-# and (\d+) more\n\[Website\]/.exec(text)[1]);
   assert.equal(shown({ text }).length - 1 + more, 250);
 });
 
