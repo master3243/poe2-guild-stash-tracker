@@ -1,6 +1,6 @@
 import {
   bestGemLevel, classWeapons, collection, contributions, createCatalog, gearGroup, marketMoves, gemInfo, gemRequirement, netByName, ownership, parseCopiedItem, parseStash, replay, sessions, suits, tabLayout,
-} from './model.mjs?v=0.6.11';
+} from './model.mjs?v=0.6.12';
 
 const $ = id => document.getElementById(id);
 const DATA_POLL = 60_000;
@@ -1220,13 +1220,18 @@ function periodPicker(span, update) {
     if (close) fold(false);
   };
   const inputs = {};
-  const length = (name, max) => h('label', null, inputs[name] = h('input', { type: 'number', inputmode: 'numeric', min: 0, max, step: 1, oninput: event => {
-    const size = event.target.valueAsNumber;
-    // An empty field, or nothing at all in both, waits for the rest to be typed.
-    if (!event.target.validity.valid || Number.isNaN(size) || size + (name === 'days' ? span.hours : span.days) === 0) return;
-    span[name] = size;
+  // Both fields count together. Nothing at all in both waits for the other one to be set.
+  const useLength = () => {
+    const [days, hours] = [inputs.days, inputs.hours].map(input => (input.validity.valid ? input.valueAsNumber : NaN));
+    if (!(days + hours > 0)) return;
+    Object.assign(span, { days, hours });
     choose('last');
-  }, onchange: event => { event.target.value = span[name]; } }), name);
+  };
+  const length = (name, max) => h('label', null, inputs[name] = h('input', { type: 'number', inputmode: 'numeric', min: 0, max, step: 1, oninput: useLength, onchange: ({ target }) => {
+    if (target.validity.valid && target.value) return;
+    target.value = target.validity.valid ? 0 : span[name];
+    useLength();
+  } }), name);
   const date = (name, label) => h('label', null, label, inputs[name] = h('input', { type: 'date', min: first, max: today, onchange: event => {
     if (!event.target.validity.valid) return;
     span[name] = event.target.value;
@@ -1243,8 +1248,9 @@ function periodPicker(span, update) {
   function fold(open) {
     box.classList.toggle('open', open);
     chip.setAttribute('aria-expanded', String(open));
-    if (!open) return panel.contains(document.activeElement) && chip.focus({ preventScroll: true });
-    place();
+    if (open) return place();
+    if (panel.contains(document.activeElement)) chip.focus({ preventScroll: true });
+    draw();
   }
   // Keeps the open panel on the screen, whichever side the button is on and however wide it gets.
   function place() {
@@ -1261,7 +1267,6 @@ function periodPicker(span, update) {
     for (const [name, input] of Object.entries(inputs)) if (input !== document.activeElement) input.value = span[name];
   }
   fold(false);
-  draw();
   box.draw = draw;
   box.fold = fold;
   return box;
