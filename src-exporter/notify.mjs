@@ -8,10 +8,9 @@ import { createCatalog, netByName, parseLog, replay } from '../site/model.mjs';
 import { loadConfig, output, saveConfig, site } from './publish.mjs';
 
 const HOUR = 60 * 60_000;
-// Discord allows 25 fields in a card.
 const MAX_MEMBERS = 25;
-const UP = 0x57a05a;
-const DOWN = 0xc0504a;
+// The gold of the site.
+const GOLD = 0xd9b36c;
 const webhookPattern = /^https:\/\/(?:(?:ptb|canary)\.)?discord(?:app)?\.com\/api\/(?:v\d+\/)?webhooks\/\d+\/[\w-]+$/;
 
 // Divines from a tenth up, always with their fraction, and exalted orbs below that.
@@ -53,24 +52,25 @@ export function nextUpdate(log, lastId, market, now = Date.now()) {
     const worth = net.reduce((sum, [name, delta]) => sum + catalog.value(name, delta), 0);
     const uniques = net.filter(([name]) => catalog.item(name).rarity === 'unique').reduce((sum, [, delta]) => sum + delta, 0);
     const unpriced = net.filter(([name]) => catalog.item(name).price === null).map(([, delta]) => delta);
-    const amount = amountText(worth, catalog.exalted);
-    return { who, worth, amount, changes: [amount && `**${amount}**`, uniquesText(uniques), unpricedText(unpriced)].filter(Boolean) };
-  }).filter(({ changes }) => changes.length).sort((a, b) => b.worth - a.worth);
+    return { name: plainName(who), changes: [amountText(worth, catalog.exalted), uniquesText(uniques), unpricedText(unpriced)].filter(Boolean) };
+    // By name, so that it isn't a ranking.
+  }).filter(({ changes }) => changes.length).sort((a, b) => a.name.localeCompare(b.name));
   // Moving things around changes nobody's total. It is counted again next time.
   if (!members.length) return null;
 
+  // A heading for each name, then the main change in bold and the rest in small print.
+  const blocks = members.slice(0, MAX_MEMBERS).map(({ name, changes: [main, ...rest] }) =>
+    [`### ${name}`, `**${main}**`, rest.length && `-# ${rest.join(' · ')}`].filter(Boolean).join('\n'));
   const left = members.length - MAX_MEMBERS;
+  const { icon } = catalog.item('Divine Orb');
   return {
     id: newest.id,
     card: {
       title: 'Guild contributions',
       url: site,
-      description: `Since <t:${Math.floor(log[last].time / 1000)}:f>`,
-      color: members.reduce((sum, { worth }) => sum + worth, 0) < 0 ? DOWN : UP,
-      fields: members.slice(0, MAX_MEMBERS).map(({ who, worth, amount, changes }) => ({
-        name: `${!amount ? '⚪' : worth > 0 ? '🟢' : '🔴'} ${plainName(who)}`, value: changes.join('\n'), inline: true,
-      })),
-      ...(left > 0 && { footer: { text: `and ${left} more` } }),
+      color: GOLD,
+      description: [`-# Since <t:${Math.floor(log[last].time / 1000)}:f>`, ...blocks, left > 0 && `-# and ${left} more`].filter(Boolean).join('\n'),
+      ...(icon && { thumbnail: { url: icon } }),
     },
   };
 }
