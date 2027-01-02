@@ -273,13 +273,48 @@ test('a week of prices is turned into divines', () => {
   assert.deepEqual(weekInDivines(loop.get('x'), loop), [null]);
 });
 
-test('market moves of the stash', () => {
-  const items = { 'Divine Orb': [1, 'Currency', null, 99], Up: [3, 'Currency', 50, 99, '', [0, 25, null, 50, 50, 50, 50]], Down: [1, 'Currency', -50, 99, '', [0, 0, 0, 0, 0, 0, -50]],
-    Rare: [5, 'Currency', 80, 1, '', [80]], Jump: [5, 'Currency', 2000, 99, '', [2000]], Flat: [1, 'Currency', null, 99] };
-  const catalog = createCatalog({ rates: { exalted: 100 }, items });
-  const moves = marketMoves(catalog, [['Divine Orb', 10], ['Up', 1], ['Up', 1], ['Down', 4], ['Rare', 1], ['Jump', 1], ['Flat', 1], ['Unknown', 1]].map(([name, qty]) => ({ name, qty })));
-  assert.deepEqual(moves.days, [22, 22, 23, 23, 24, 24, 24, 20]);
-  assert.deepEqual([moves.before, moves.now, moves.change, moves.left], [22, 20, -2, 3]);
-  assert.deepEqual(Object.fromEntries(moves.rows.map(row => [row.name, row.change])), { 'Divine Orb': 0, Up: 2, Down: -4, Rare: 0, Jump: 0, Flat: 0, Unknown: 0 });
-  assert.equal(marketMoves(catalog, []).part, 0);
+const DAY = 86_400_000;
+const near = (actual, wanted) => assert.ok(Math.abs(actual - wanted) < 1e-6, `${actual} is not ${wanted}`);
+const weekMarket = () => createCatalog({ at: new Date(100 * DAY).toISOString(), rates: { exalted: 100 }, items: {
+  'Divine Orb': [1, 'Currency', null, 99], Up: [8, 'Currency', 700, 99, '', [100, 200, 300, 400, 500, 600, 700]], Down: [1, 'Currency', -50, 99, '', [0, 0, 0, 0, 0, 0, -50]],
+  Rare: [5, 'Currency', 80, 1, '', [80]], Jump: [5, 'Currency', 2000, 99, '', [2000]], Flat: [1, 'Currency', null, 99],
+  'Regal Shard': [1, 'Currency', 100, 99, '', [100, 100, 100, 100, 100, 100, 100]], 'Regal Orb': [8, 'Currency', 700, 99, '', [100, 200, 300, 400, 500, 600, 700]] } });
+const ago = (days, name, delta, more) => ({ time: (100 - days) * DAY, name, delta, ...more });
+const stock = amounts => Object.entries(amounts).map(([name, qty]) => ({ name, qty }));
+const adds = moves => near(moves.before + moves.flow + moves.change, moves.now);
+
+test('prices only count while an item was there', () => {
+  const catalog = weekMarket();
+  // "Up" costs 1 a week ago and one more each day.
+  const all = marketMoves(catalog, stock({ 'Divine Orb': 10, Up: 2, Down: 4, Rare: 1, Jump: 1, Flat: 1, Unknown: 1 }), []);
+  near(all.before, 10 + 2 + 8 + 11); near(all.flow, 0); near(all.change, 14 - 4); near(all.now, 10 + 16 + 4 + 11); adds(all);
+  assert.deepEqual([all.days.map(Math.round), all.left], [[2, 2, 2, 2, 2, 2, -2], 3]);
+
+  // Put in two and a half days ago, at 5.5 each.
+  const late = marketMoves(catalog, stock({ Up: 2 }), [ago(2.5, 'Up', 2)]);
+  near(late.before, 0); near(late.flow, 11); near(late.change, 5); near(late.now, 16); adds(late);
+  late.days.forEach((value, index) => near(value, [0, 0, 0, 0, 1, 2, 2][index]));
+  near(late.part, 5 / 11);
+
+  // Here from before, one taken out after three days, and all gone at the end.
+  const gone = marketMoves(catalog, [], [ago(20, 'Up', 2), ago(4, 'Up', -1), ago(1, 'Up', -1)]);
+  near(gone.before, 2); near(gone.change, 6 + 3); near(gone.flow, -4 - 7); near(gone.now, 0); adds(gone);
+  assert.deepEqual(gone.rows.map(row => [row.name, row.qty, Math.round(row.change)]), [['Up', 0, 9]]);
+
+  const none = marketMoves(catalog, [], []);
+  assert.deepEqual([none.before, none.flow, none.change, none.now, none.part], [0, 0, 0, 0, 0]);
+  assert.equal(marketMoves(createCatalog(null), stock({ Up: 1 }), [ago(1, 'Up', 1)]).now, 0);
+});
+
+test('any period adds up, and shards that became an orb stop counting', () => {
+  const catalog = weekMarket();
+  const events = [ago(30, 'Up', 1), ago(5, 'Up', 3), ago(3, 'Up', -2), ago(0.2, 'Down', 4), ago(-0.1, 'Up', 1)];
+  const slots = stock({ Up: 3, Down: 4 });
+  for (const range of [[-Infinity, Infinity], [60 * DAY, Infinity], [94 * DAY, 96.5 * DAY], [80 * DAY, 90 * DAY], [99.5 * DAY, Infinity]]) adds(marketMoves(catalog, slots, events, range));
+  const middle = marketMoves(catalog, slots, events, [94 * DAY, 96.5 * DAY]);
+  near(middle.before, 2); near(middle.now, 4 * 4.5); near(middle.flow, 9);
+  near(marketMoves(catalog, slots, events, [-Infinity, Infinity]).before, 0);
+
+  const made = marketMoves(catalog, stock({ 'Regal Orb': 1, 'Regal Shard': 2 }), [ago(20, 'Regal Shard', 7), ago(1, 'Regal Orb', 0, { made: 1 }), ago(1, 'Regal Shard', 3, { crafted: 'Regal Orb' }), ago(1, 'Regal Shard', 2)]);
+  near(made.before, 3.5); near(made.now, 10); near(made.change, 3.5 + 1); near(made.flow, 7 - 5); adds(made);
 });

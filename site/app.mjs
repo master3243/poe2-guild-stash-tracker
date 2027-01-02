@@ -1,6 +1,6 @@
 import {
   bestGemLevel, classWeapons, collection, contributions, createCatalog, gearGroup, marketMoves, gemInfo, gemRequirement, netByName, ownership, parseCopiedItem, parseStash, replay, sessions, suits, tabLayout,
-} from './model.mjs?v=0.6.3';
+} from './model.mjs?v=0.6.4';
 
 const $ = id => document.getElementById(id);
 const DATA_POLL = 60_000;
@@ -123,15 +123,15 @@ function orb(unit) {
   return image;
 }
 
-function amount(divine, signed = false) {
+function amount(divine, signed = false, exact = false) {
   const size = Math.abs(divine);
   const exalted = size * (app.catalog.exalted ?? 0);
-  const text = size >= 1 ? trim(size) : exalted >= 0.1 ? trim(exalted) : 'under 0.1';
+  const text = size >= 1 ? (exact && size < 1000 ? size.toLocaleString(undefined, { maximumFractionDigits: 1 }) : trim(size)) : exalted >= 0.1 ? trim(exalted) : 'under 0.1';
   if (signed && text === 'under 0.1') return ['<0.1', 'ex'];
   return [`${divine < 0 ? '−' : signed ? '+' : ''}${text}`, size >= 1 ? 'div' : 'ex'];
 }
-function money(divine, signed) {
-  const [text, unit] = amount(divine, signed);
+function money(divine, signed, exact) {
+  const [text, unit] = amount(divine, signed, exact);
   return h('span', { class: 'money' }, text, orb(unit));
 }
 // For places that can only hold text.
@@ -194,7 +194,7 @@ function recompute() {
   app.sessions = sessions(events);
   Object.assign(app, ownership(events, slots, catalog.value));
   app.credit = contributions(app.sessions, catalog.value);
-  app.moves = marketMoves(catalog, slots);
+  app.moves = marketMoves(catalog, slots, events);
   app.worth = slots.reduce((sum, slot) => sum + catalog.value(slot.name, slot.qty), 0);
   app.collection = collection(catalog, slots);
   app.members = [...new Set(events.map(event => event.who))].map((who, index) => {
@@ -330,7 +330,7 @@ function spark(item) {
 const mover = item => item.price !== null && !item.shaky && Math.abs(item.trend) >= 20
   && h('span', { class: item.trend > 0 ? 'up' : 'down', title: `${item.trend > 0 ? 'Up' : 'Down'} ${Math.abs(Math.round(item.trend))}% in 7 days` }, item.trend > 0 ? ' ▲' : ' ▼');
 // What prices did to a worth, such as "+52 (▲ 3%)".
-const swing = moves => h('span', { class: moves.change > 0 ? 'up' : 'down' }, money(moves.change, true), ` (${moves.change > 0 ? '▲' : '▼'} ${trim(Math.abs(moves.part) * 100)}%)`);
+const swing = moves => h('span', { class: moves.change > 0 ? 'up' : 'down' }, money(moves.change, true, true), ` (${moves.change > 0 ? '▲' : '▼'} ${trim(Math.abs(moves.part) * 100)}%)`);
 const swung = moves => Math.abs(moves.part) >= 0.001 && Math.abs(moves.change) * (app.catalog.exalted ?? 0) >= 0.1;
 
 const closeButton = dialog => h('div', { class: 'corner' }, h('button', { type: 'button', 'aria-label': 'Close', onclick: () => dialog.close() }, '×'));
@@ -574,9 +574,14 @@ function overview() {
     const open = chart.querySelector('details')?.open;
     chart.replaceChildren(points.length > 1 ? worthChart(points) : h('p', { class: 'quiet' }, 'Nothing was recorded in this period.'));
     if (open) chart.querySelector('details')?.setAttribute('open', '');
-    const difference = points.length > 1 && span.period !== 'all' ? points.at(-1).worth - points[0].worth : 0;
-    grown.replaceChildren(...(Math.abs(difference) * (catalog.exalted ?? 0) >= 0.1
-      ? [h('dt', null, 'From items'), h('dd', { class: difference > 0 ? 'up' : 'down', title: `What went in and out, at today’s prices. ${periodText(span)}` }, money(difference, true))] : []));
+    // What went in and out, and what prices did to it. They add up to the change in worth.
+    const range = periodRange(span);
+    const moves = marketMoves(catalog, slots, events, range);
+    const line = (label, title, ...body) => [h('dt', null, label), h('dd', { title: `${title} ${periodText(span)}` }, body)];
+    grown.replaceChildren(...[
+      Math.abs(moves.flow) * (catalog.exalted ?? 0) >= 0.1 && line('From items', 'What went in and out, at the prices of that day.', h('span', { class: moves.flow > 0 ? 'up' : 'down' }, money(moves.flow, true, true))),
+      swung(moves) && line('From prices', 'What prices did to items while they were in the stash.', h('a', { class: 'plain', href: link({ view: 'market' }) }, swing(moves), range[0] < catalog.at - 7 * 86_400_000 && ' in 7 days')),
+    ].filter(Boolean).flat());
   };
   const charted = priced && app.series.length > 1;
   if (charted) drawChart();
@@ -600,7 +605,6 @@ function overview() {
         h('dl', null,
           h('dt', null, 'Holding'), h('dd', null, `${plural(slots.length, 'stack')} in ${plural(app.tabs.length, 'tab')}`),
           grown,
-          swung(app.moves) && [h('dt', null, 'From prices'), h('dd', null, h('a', { class: 'plain', href: link({ view: 'market' }), title: 'What changing prices did to the stash in 7 days' }, swing(app.moves), ' in 7 days'))],
           priced && [h('dt', null, 'Exchange rate'), h('dd', { class: 'rate' }, h('span', { class: 'money' }, '1', orb('div')), ' = ', h('span', { class: 'money' }, count(Math.round(catalog.exalted)), orb('ex')))])),
       charted && h('div', null, h('div', { class: 'corner-chip' }, picker), chart)),
     honours(),
@@ -862,7 +866,7 @@ function stash() {
 function tabContents(tab, matches, refresh) {
   const { catalog } = app;
   const worth = tab.items.reduce((sum, slot) => sum + catalog.value(slot.name, slot.qty), 0);
-  const moves = marketMoves(catalog, tab.items);
+  const moves = marketMoves(catalog, tab.items, app.events.filter(event => event.tab === tab.name));
   const last = app.events.findLast(event => event.tab === tab.name);
   const summary = h('div', { class: 'head' }, h('h2', null, tab.name), h('p', { class: 'quiet' },
     plural(tab.items.length, 'stack'), worth > 0 && [', worth ', money(worth)], swung(moves) && [' ', h('span', { title: 'What changing prices did to this tab in 7 days' }, swing(moves), ' in 7 days')], last && `, last used ${ago(last.time)} by ${shortName(last.who)}`));
@@ -1040,17 +1044,17 @@ function gear() {
 /* ---------- Market watch ---------- */
 
 // One line for an item and what its price did. `last` fills the last column.
-function marketRow({ name, qty, item }, last, brief = false) {
+function marketRow({ name, qty, item, change }, last, brief = false) {
   const values = [0, ...item.week].filter(change => typeof change === 'number');
   const peak = !brief && !item.shaky && Math.abs(item.trend) >= 10 && (item.trend >= Math.max(...values) - 0.5 ? 'Highest this week' : item.trend <= Math.min(...values) + 0.5 ? 'Lowest this week' : '');
   return h('tr', { 'data-item': name, onclick: event => event.target.closest('button') || openDetail(name) },
     h('td', null, h('div', { class: 'item' }, cell(name, { qty }), h('div', null,
-      h('button', { type: 'button', class: `linkish name-${item.rarity}`, onclick: () => openDetail(name) }, item.title), peak && h('small', null, peak)))),
+      h('button', { type: 'button', class: `linkish name-${item.rarity}`, onclick: () => openDetail(name) }, item.title), !qty && change !== 0 ? h('small', null, 'Was in the stash') : peak && h('small', null, peak)))),
     !brief && h('td', { class: 'r quiet wide-only' }, money(item.price)),
     h('td', { class: 'r' }, h('div', { class: 'week' }, !brief && spark(item), trendText(item))),
     h('td', { class: 'r num' }, last));
 }
-const marketHead = last => h('thead', null, h('tr', null, h('th', null, 'Item'), h('th', { class: 'r wide-only' }, 'Each'), h('th', { class: 'r' }, '7 days'), h('th', { class: 'r' }, last)));
+const marketHead = last => h('thead', null, h('tr', null, h('th', null, 'Item'), h('th', { class: 'r wide-only' }, 'Each'), h('th', { class: 'r' }, '7 days'), h('th', { class: 'r', title: last === 'Effect' && 'Only for the days it was in the stash' }, last)));
 const gainers = rows => rows.filter(row => row.change > 0).sort((a, b) => b.change - a.change);
 const losers = rows => rows.filter(row => row.change < 0).sort((a, b) => a.change - b.change);
 
@@ -1066,8 +1070,7 @@ function marketPanel() {
 }
 
 // What each day's prices did, as bars above and below a line.
-function dayBars({ days }) {
-  const steps = days.slice(1).map((value, index) => value - days[index]);
+function dayBars({ days: steps }) {
   const [high, low] = [Math.max(0, ...steps), Math.max(0, ...steps.map(step => -step))];
   const size = step => `${(Math.abs(step) / (high + low || 1) * 8).toFixed(2)}rem`;
   const at = Date.parse(app.market.at);
@@ -1083,10 +1086,10 @@ function dayBars({ days }) {
 
 function marketWatch() {
   const { catalog, moves } = app;
+  const signedWorth = value => (value ? h('span', { class: value > 0 ? 'up' : 'down' }, money(value, true, true)) : '0');
   if (catalog.exalted === null) return h('section', { class: 'panel' }, h('h2', null, 'Market watch'), h('p', null, 'This needs prices, and they could not be loaded. Try again later.'));
   const [up, down] = [gainers(moves.rows), losers(moves.rows)];
   const exalted = catalog.item('Exalted Orb').trend;
-  const sum = rows => rows.reduce((total, row) => total + row.change, 0);
   const best = (title, rows) => h('section', { class: 'panel' }, h('h2', null, title),
     rows.length ? h('table', { class: 'rows' }, marketHead('Effect'), h('tbody', null, rows.slice(0, 5).map(row => marketRow(row, net(row.change))))) : h('p', { class: 'quiet' }, 'Nothing this week.'));
 
@@ -1120,7 +1123,7 @@ function marketWatch() {
       select('Type', ui.marketType, [['', 'Everything'], ...groups.map(group => [group, group])], value => set('marketType', value)),
       select('Sort by', ui.marketSort, Object.entries(sorts).map(([id, [label]]) => [id, label]), value => set('marketSort', value)));
     results.replaceChildren(ui.market === 'all' ? h('p', { class: 'quiet' }, 'Without things that are rarely traded or cost less than 1 exalted.') : '', rows.length ? h('table', { class: 'rows' }, marketHead(ours ? 'Effect' : 'We have'),
-      h('tbody', null, rows.slice(0, ui.marketLimit).map(row => marketRow(row, ours ? (row.before === null ? h('span', { class: 'quiet', title: 'Too rough to count' }, '–') : net(row.change)) : row.qty ? `×${count(row.qty)}` : h('span', { class: 'quiet' }, '–')))))
+      h('tbody', null, rows.slice(0, ui.marketLimit).map(row => marketRow(row, ours ? (!row.solid ? h('span', { class: 'quiet', title: 'Too rough to count' }, '–') : net(row.change)) : row.qty ? `×${count(row.qty)}` : h('span', { class: 'quiet' }, '–')))))
       : h('p', { class: 'quiet' }, ui.market === 'watching' ? 'Open any item and choose “Watch for this” to follow its price here.' : 'Nothing to show.'),
       rows.length > ui.marketLimit ? h('button', { type: 'button', class: 'more', onclick: () => { ui.marketLimit += 50; fill(); } }, `See more (${count(rows.length - ui.marketLimit)} left)`) : '');
   };
@@ -1129,19 +1132,19 @@ function marketWatch() {
   return h('div', { class: 'view' },
     h('section', { class: 'panel hero market' },
       h('div', null, h('h2', null, 'Prices moved our stash by'),
-        h('p', { class: `figure ${swung(moves) ? (moves.change > 0 ? 'up' : 'down') : ''}` }, swung(moves) ? money(moves.change, true) : '0'),
-        h('p', { class: 'quiet' }, 'in 7 days, for what is in it now'),
+        h('p', { class: `figure ${swung(moves) ? (moves.change > 0 ? 'up' : 'down') : ''}` }, swung(moves) ? money(moves.change, true, true) : '0'),
+        h('p', { class: 'quiet' }, 'in 7 days, while each item was in it'),
         h('dl', null,
-          h('dt', null, 'A week ago'), h('dd', null, money(moves.before)),
-          h('dt', null, 'Now'), h('dd', null, money(moves.now), ' ', swung(moves) && h('span', { class: moves.change > 0 ? 'up' : 'down' }, `${moves.change > 0 ? '▲' : '▼'} ${trim(Math.abs(moves.part) * 100)}%`)),
-          up.length > 0 && [h('dt', null, 'Went up'), h('dd', null, `${plural(up.length, 'item')}, `, net(sum(up)))],
-          down.length > 0 && [h('dt', null, 'Went down'), h('dd', null, `${plural(down.length, 'item')}, `, net(sum(down)))],
+          h('dt', null, 'A week ago'), h('dd', null, moves.before ? money(moves.before, false, true) : '0'),
+          h('dt', null, 'From items'), h('dd', null, signedWorth(moves.flow)),
+          h('dt', null, 'From prices'), h('dd', null, swung(moves) ? swing(moves) : '0'),
+          h('dt', null, 'Now'), h('dd', null, money(moves.now, false, true)),
           h('dt', null, 'Exchange rate'), h('dd', { class: 'rate' }, h('span', { class: 'money' }, '1', orb('div')), ' = ', h('span', { class: 'money' }, count(Math.round(catalog.exalted)), orb('ex')), ' ',
             exalted !== null && trendText({ trend: (1 / (1 + exalted / 100) - 1) * 100 })))),
       h('div', null, h('p', { class: 'quiet' }, 'Day by day'), dayBars(moves))),
     h('div', { class: 'halves' }, best('Helped us the most', up), best('Cost us the most', down)),
     h('section', { class: 'panel' }, h('div', { class: 'head' }, h('h2', null, 'All prices'), controls), results),
-    h('p', { class: 'quiet' }, 'Changes are measured in divines, so when nearly everything falls, it is the divine that got stronger.',
+    h('p', { class: 'quiet' }, 'An item only counts for the days it was in the stash. Changes are measured in divines, so when nearly everything falls, it is the divine that got stronger.',
       moves.left > 0 && ` ${plural(moves.left, 'item')} in the stash ${moves.left === 1 ? 'is' : 'are'} left out of the totals, because ${moves.left === 1 ? 'it is' : 'they are'} rarely traded or the price jumped too suddenly to trust.`));
 }
 

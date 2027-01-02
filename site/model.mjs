@@ -235,33 +235,74 @@ const classNames = {
 // tenfold, says little about what the item would have sold for a week ago.
 const week = (trend, days = [], thin) => ({ trend, week: days, thin, shaky: trend !== null && (thin || trend > 900 || trend <= -99) });
 
-// What the last seven days of prices did to some slots, in divines: one row for
-// each item, and the worth of them all on each day, oldest first. Items without
-// a dependable change are only counted.
-export function marketMoves(catalog, slots) {
-  const amounts = new Map();
-  for (const slot of slots) amounts.set(slot.name, (amounts.get(slot.name) ?? 0) + slot.qty);
-  const rows = [...amounts].map(([name, qty]) => {
-    const item = catalog.item(name);
-    const worth = catalog.value(name, qty);
-    // Everything is measured in divines, so the divine itself never moves.
-    const known = worth > 0 && (name === 'Divine Orb' || (item.trend !== null && !item.shaky));
-    const before = known ? worth / (1 + (item.trend ?? 0) / 100) : null;
-    return { name, qty, item, worth, before, change: known ? worth - before : 0 };
-  });
-  const solid = rows.filter(row => row.before !== null);
-  const days = Array(8).fill(0);
-  for (const { item, worth, before } of solid) {
-    let value = before;
-    for (let index = 0; index < 8; index++) {
-      const change = index ? item.week[index - 1] : 0;
-      if (typeof change === 'number') value = before * (1 + change / 100);
-      // The week is rounded, so end on the price itself.
-      days[index] += index === 7 ? worth : value;
-    }
+// What a price was at some time in the last seven days, along straight lines
+// between the days. Before that it is the oldest known price, and a price
+// without a dependable week stays what it is now.
+const DAY = 86_400_000;
+function priceHistory(item, name, at) {
+  const solid = name === 'Divine Orb' || (item.trend !== null && !item.shaky);
+  const oldest = solid ? item.price / (1 + (item.trend ?? 0) / 100) : item.price;
+  const days = [oldest];
+  for (let index = 1; index < 7; index++) {
+    const change = solid ? item.week[index - 1] : null;
+    days.push(typeof change === 'number' ? oldest * (1 + change / 100) : days.at(-1));
   }
-  const [before, now] = [days[0], days[7]];
-  return { rows, days, before, now, change: now - before, part: before > 0 ? now / before - 1 : 0, left: rows.filter(row => row.worth > 0 && row.before === null).length };
+  days.push(item.price);
+  const price = time => {
+    const place = Math.max(0, Math.min(7, (time - at) / DAY + 7));
+    const index = Math.min(6, Math.floor(place));
+    return days[index] + (days[index + 1] - days[index]) * (place - index);
+  };
+  return { solid, price };
+}
+
+// Splits what happened to the worth of some slots over a period into `flow`,
+// what went in and out at the price of that moment, and `change`, what prices
+// did to things while they were there. Together they lead from `before` to
+// `now`. `days` has the change of each of the last seven days, and `rows` the
+// change for each item. Everything is in divines, so the divine never moves.
+export function marketMoves(catalog, slots, events, [from, to] = [catalog.at - 7 * DAY, Infinity]) {
+  const { at } = catalog;
+  const held = new Map();
+  for (const slot of slots) held.set(slot.name, (held.get(slot.name) ?? 0) + slot.qty);
+  const moves = new Map([...held.keys()].map(name => [name, []]));
+  for (const event of events) {
+    // Shards that became an orb left the stash, whoever gets the credit.
+    const delta = event.made ?? event.delta - (event.crafted ? SHARDS : 0);
+    if (delta && event.time >= from) moves.set(event.name, [...moves.get(event.name) ?? [], { time: event.time, delta }]);
+  }
+  const days = Array(7).fill(0);
+  const edges = days.map((_, index) => at + (index - 7) * DAY);
+  const sum = { before: 0, flow: 0, change: 0, now: 0 };
+  const rows = [];
+  for (const [name, list] of moves) {
+    const item = catalog.item(name);
+    const row = { name, qty: held.get(name) ?? 0, item, worth: catalog.value(name, held.get(name) ?? 0), change: 0, solid: false };
+    rows.push(row);
+    if (!item.price) continue;
+    const { solid, price } = priceHistory(item, name, at);
+    row.solid = solid;
+    let qty = row.qty - list.reduce((total, { delta }) => total + delta, 0);
+    let last = price(from);
+    sum.before += qty * last;
+    const steps = [...list.filter(({ time }) => time < to), ...edges.filter(time => time > from && time < to).map(time => ({ time, delta: 0 }))]
+      .sort((a, b) => a.time - b.time);
+    for (const { time, delta } of [...steps, { time: to, delta: 0 }]) {
+      const next = price(time);
+      const change = qty * (next - last);
+      row.change += change;
+      days[Math.max(0, Math.min(6, Math.ceil((time - at) / DAY + 7) - 1))] += change;
+      sum.flow += delta * next;
+      qty += delta;
+      last = next;
+    }
+    sum.change += row.change;
+    sum.now += qty * last;
+  }
+  for (const [name, value] of Object.entries(sum)) if (Math.abs(value) < 1e-9) sum[name] = 0;
+  // Against what it would all be worth had prices stood still.
+  const base = Math.max(sum.before, sum.now - sum.change);
+  return { ...sum, rows, days, part: base > 0 ? sum.change / base : 0, left: rows.filter(row => row.worth > 0 && !row.solid).length };
 }
 
 export function createCatalog(market) {
@@ -332,7 +373,7 @@ export function createCatalog(market) {
     return cache.get(name);
   }
 
-  return { exalted, byName, item, league: market?.league ?? null, value: (name, qty = 1) => qty * (item(name).price ?? 0) };
+  return { exalted, at: Date.parse(market?.at), byName, item, league: market?.league ?? null, value: (name, qty = 1) => qty * (item(name).price ?? 0) };
 }
 
 // Who the contents came from: `pools` has each item's members and amounts now,
