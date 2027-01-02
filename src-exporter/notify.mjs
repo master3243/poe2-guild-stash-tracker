@@ -19,6 +19,9 @@ export function amountText(divine, exalted) {
   return `${divine < 0 ? '−' : '+'}${value.toLocaleString('en-US', { maximumFractionDigits: value < 10 ? 1 : 0 })} ${unit}`;
 }
 
+// How many unique items went in or out.
+const uniquesText = count => (count ? `${count < 0 ? '−' : '+'}${Math.abs(count)} unique${Math.abs(count) === 1 ? '' : 's'}` : null);
+
 const plainName = account => account.replace(/#\d+$/, '').replace(/[\\*_~`|<>[\]()#@:-]/g, '\\$&');
 
 // What to do after a sync: null for nothing, otherwise the newest movement's id
@@ -36,11 +39,15 @@ export function nextUpdate(log, lastId, market, now = Date.now()) {
   const events = replay(log).events.slice(last + 1);
   const lines = [...new Set(events.map(event => event.who))].map(who => {
     const net = netByName(events.filter(event => event.who === who));
-    return { who, worth: [...net].reduce((sum, [name, delta]) => sum + catalog.value(name, delta), 0) };
+    const uniques = [...net].filter(([name]) => catalog.item(name).rarity === 'unique');
+    return {
+      who, worth: [...net].reduce((sum, [name, delta]) => sum + catalog.value(name, delta), 0),
+      uniques: uniques.reduce((sum, [, delta]) => sum + delta, 0),
+    };
   }).sort((a, b) => b.worth - a.worth)
-    .map(({ who, worth }) => [who, amountText(worth, catalog.exalted)])
-    .filter(([, text]) => text)
-    .map(([who, text]) => `${plainName(who)} **${text}**`);
+    .map(({ who, worth, uniques }) => [who, [amountText(worth, catalog.exalted), uniquesText(uniques)].filter(Boolean)])
+    .filter(([, changes]) => changes.length)
+    .map(([who, changes]) => `${plainName(who)} **${changes.join(', ')}**`);
   // Moving things around changes nobody's total. It is counted again next time.
   if (!lines.length) return null;
 
