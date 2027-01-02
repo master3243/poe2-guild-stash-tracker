@@ -9,10 +9,7 @@ import { loadConfig, output, saveConfig, site } from './publish.mjs';
 
 const MINUTE = 60_000;
 const DEFAULT_FREQUENCY = 60;
-const MAX_MEMBERS = 25;
-const MAX_NAME = 14;
-// The gold of the site.
-const GOLD = 0xd9b36c;
+const MAX_LENGTH = 2000;
 const webhookPattern = /^https:\/\/(?:(?:ptb|canary)\.)?discord(?:app)?\.com\/api\/(?:v\d+\/)?webhooks\/\d+\/[\w-]+$/;
 
 // Divines from a tenth up, always with their fraction, and exalted orbs below that.
@@ -23,43 +20,21 @@ export function amountText(divine, exalted) {
   return `${divine < 0 ? '−' : '+'}${value.toLocaleString('en-US', { maximumFractionDigits: digits })} ${unit}`;
 }
 
+// How many unique items went in or out.
+const uniquesText = count => (count ? `${signed(count)} unique${Math.abs(count) === 1 ? '' : 's'}` : '');
 const signed = count => (count ? `${count < 0 ? '−' : '+'}${Math.abs(count)}` : '');
 
 // How many items went in and out that the amount leaves out.
 function unpricedText(deltas) {
   const sum = part => part.reduce((total, delta) => total + delta, 0);
-  return [sum(deltas.filter(delta => delta > 0)), sum(deltas.filter(delta => delta < 0))].map(signed).filter(Boolean).join('/');
+  const text = [sum(deltas.filter(delta => delta > 0)), sum(deltas.filter(delta => delta < 0))].map(signed).filter(Boolean).join('/');
+  return text && `${text} NA`;
 }
 
-// Chinese, Japanese and Korean letters are twice as wide as the others.
-const wide = /[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe6f\uff00-\uff60]/u;
-const width = text => [...text].reduce((sum, letter) => sum + (wide.test(letter) ? 2 : 1), 0);
-function shortName(account) {
-  const name = account.replace(/#\d+$/, '').replaceAll('`', "'");
-  if (width(name) <= MAX_NAME) return name;
-  let short = '';
-  for (const letter of name) {
-    if (width(short + letter) >= MAX_NAME) break;
-    short += letter;
-  }
-  return `${short}…`;
-}
-
-// Discord has no tables, so this lines up the columns with spaces. The first one
-// is aligned left, and columns without any value are left out.
-export function table(head, rows) {
-  const used = head.map((_, column) => column).filter(column => !column || rows.some(row => row[column]));
-  const widths = used.map(column => Math.max(...[head, ...rows].map(row => width(row[column]))));
-  const line = row => used.map((column, index) => {
-    const space = ' '.repeat(widths[index] - width(row[column]));
-    return index ? space + row[column] : row[column] + space;
-  }).join('  ').trimEnd();
-  const rule = '─'.repeat(widths.reduce((sum, size) => sum + size + 2, -2));
-  return [line(head), rule, ...rows.map(line)].join('\n');
-}
+const plainName = account => account.replace(/#\d+$/, '').replace(/[\\*_~`|<>[\]()#@:-]/g, '\\$&');
 
 // What to do after a sync: null for nothing, otherwise the newest movement's id
-// to remember, with the card to post unless this is the first time.
+// to remember, with the message to post unless this is the first time.
 export function nextUpdate(log, lastId, market, now = Date.now(), minutes = DEFAULT_FREQUENCY) {
   const newest = log.at(-1);
   if (!newest) return null;
@@ -76,23 +51,24 @@ export function nextUpdate(log, lastId, market, now = Date.now(), minutes = DEFA
     const worth = net.reduce((sum, [name, delta]) => sum + catalog.value(name, delta), 0);
     const uniques = net.filter(([name]) => catalog.item(name).rarity === 'unique').reduce((sum, [, delta]) => sum + delta, 0);
     const unpriced = net.filter(([name]) => catalog.item(name).price === null).map(([, delta]) => delta);
-    return [shortName(who), amountText(worth, catalog.exalted) ?? '', signed(uniques), unpricedText(unpriced)];
+    return { who, changes: [amountText(worth, catalog.exalted), uniquesText(uniques), unpricedText(unpriced)].filter(Boolean) };
     // By name, so that it isn't a ranking.
-  }).filter(row => row.slice(1).some(Boolean)).sort((a, b) => a[0].localeCompare(b[0]));
+  }).filter(({ changes }) => changes.length).sort((a, b) => a.who.localeCompare(b.who));
   // Moving things around changes nobody's total. It is counted again next time.
   if (!members.length) return null;
 
-  const left = members.length - MAX_MEMBERS;
-  const { icon } = catalog.item('Divine Orb');
-  return {
-    id: newest.id,
-    card: {
-      author: { name: 'Guild contributions', url: site, ...(icon && { icon_url: icon }) },
-      color: GOLD,
-      description: `Since <t:${Math.floor(log[last].time / 1000)}:f>\n\`\`\`\n${table(['Player', 'Value', 'Uniques', 'NA'], members.slice(0, MAX_MEMBERS))}\n\`\`\``,
-      ...(left > 0 && { footer: { text: `and ${left} more` } }),
-    },
-  };
+  // The brackets around the link stop Discord from adding a preview of the site.
+  let text = `### [Guild contributions](<${site}>)\n-# Since <t:${Math.floor(log[last].time / 1000)}:f>`;
+  for (const [index, { who, changes }] of members.entries()) {
+    const line = `\n**${plainName(who)}** ${changes.map(change => `\`${change}\``).join(' ')}`;
+    const rest = `\n-# and ${members.length - index} more`;
+    if (text.length + line.length + rest.length > MAX_LENGTH) {
+      text += rest;
+      break;
+    }
+    text += line;
+  }
+  return { id: newest.id, text };
 }
 
 async function main() {
@@ -113,15 +89,15 @@ async function main() {
   const market = await (await request('the price list', new URL('market.json', site), { cache: 'no-store' })).json();
   const update = nextUpdate(log, config.last_discord_item_id, market, Date.now(), minutes);
   if (!update) return;
-  if (update.card) {
+  if (update.text) {
     await request('Discord', webhook, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ embeds: [update.card], allowed_mentions: { parse: [] } }),
+      body: JSON.stringify({ content: update.text, allowed_mentions: { parse: [] } }),
     });
   }
   saveConfig({ ...config, last_discord_item_id: update.id });
-  console.log(update.card ? 'Discord: posted an update' : 'Discord: updates start with the next movement');
+  console.log(update.text ? 'Discord: posted an update' : 'Discord: updates start with the next movement');
 }
 
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
