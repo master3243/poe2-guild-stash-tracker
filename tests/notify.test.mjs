@@ -26,7 +26,7 @@ test('an update waits for the chosen time, an hour by default, and for something
   assert.equal(nextUpdate(log, '1', market, { now: at(16), minutes: 15 }).id, '4');
   const { id, text } = nextUpdate(log, '1', market, { now: at(61), link: 'https://x.test/#view=activity' });
   assert.equal(id, '4');
-  assert.equal(text, `**Guild contributions** since <t:${start / 1000}:f> ([website](<https://x.test/#view=activity>))\n**a** \`+3 div\`\n**b\\_c** \`−1.5 div\``);
+  assert.equal(text, `**Guild contributions** since <t:${start / 1000}:f> ([website](<https://x.test/#view=activity>))\n**a:** \`+3div\`\n**b\\_c:** \`−1.5div\``);
 });
 
 test('uniques are counted when their number changed', () => {
@@ -34,7 +34,7 @@ test('uniques are counted when their number changed', () => {
     [2, 'b', 'removed', 'Dawn Iron Ring'], [3, 'c', 'added', 'Dusk Old Boots', 3],
     [4, 'd', 'removed', 'Dusk Old Boots', 2], [5, 'd', 'added', 'Dusk Old Boots', 4], [6, 'd', 'added', 'Divine Orb', 5]);
   assert.deepEqual(shown(nextUpdate(log, '1', market, { now: at(90) })),
-    ['**a** `+2 div` `+2 uniques`', '**b** `−2 div` `−1 unique`', '**c** `+1 unique`', '**d** `+1 div`']);
+    ['**a:** `+2div` `+2 uniques`', '**b:** `−2div` `−1 unique`', '**c:** `+1 unique`', '**d:** `+1div`']);
 });
 
 test('moving things around is not an update', () => {
@@ -56,10 +56,15 @@ test('an update needs prices and fits in one message', () => {
 test('items without a price are mentioned', () => {
   const log = read([0, 'z', 'added', 'Doom Ring'], [1, 'a', 'added', 'Divine Orb', 1], [1, 'a', 'added', 'Gloom Ring', 2], [2, 'a', 'added', '3× Odd Shard', 3],
     [3, 'a', 'removed', 'Doom Ring'], [4, 'b', 'removed', 'Gloom Ring', 2], [5, 'c', 'removed', '3× Odd Shard', 3], [6, 'c', 'added', '3× Odd Shard', 4]);
-  assert.deepEqual(shown(nextUpdate(log, '1', market, { now: at(90) })), ['**a** `+1 div` `+4/−1 NA`', '**b** `−1 NA`']);
+  assert.deepEqual(shown(nextUpdate(log, '1', market, { now: at(90) })), ['**a:** `+1div` `+4/−1 NA`', '**b:** `−1 NA`']);
+});
+
+test('a change of unknown size is listed', () => {
+  const log = read([0, 'z', 'added', 'Divine Orb'], [1, 'a', 'modified', '50× Exalted Orb', 1], [2, 'b', 'added', 'Gloom Ring', 2], [3, 'b', 'modified', '9× Odd Shard', 3], [4, 'c', 'modified', '55× Exalted Orb', 1]);
+  assert.deepEqual(shown(nextUpdate(log, '1', market, { now: at(90) })), ['**a:** `? NA`', '**b:** `+1/? NA`', '**c:** `+5ex`']);
 });
 
 test('amounts are in divines from a tenth up', () => {
   assert.deepEqual([2.344, -12.6, 0.5, 0.1, -0.0999, 0.05, -0.004, 0.0001, 0].map(value => amountText(value, 342)),
-    ['+2.34 div', '−12.6 div', '+0.5 div', '+0.1 div', '−34 ex', '+17 ex', '−1.4 ex', null, null]);
+    ['+2.34div', '−12.6div', '+0.5div', '+0.1div', '−34ex', '+17ex', '−1.4ex', null, null]);
 });

@@ -17,17 +17,18 @@ export function amountText(divine, exalted) {
   const size = Math.abs(divine);
   const [value, unit, digits] = size >= 0.1 ? [size, 'div', 2] : [size * exalted, 'ex', size * exalted < 10 ? 1 : 0];
   if (unit === 'ex' && value < 0.1) return null;
-  return `${divine < 0 ? '−' : '+'}${value.toLocaleString('en-US', { maximumFractionDigits: digits })} ${unit}`;
+  return `${divine < 0 ? '−' : '+'}${value.toLocaleString('en-US', { maximumFractionDigits: digits })}${unit}`;
 }
 
 // How many unique items went in or out.
 const uniquesText = count => (count ? `${signed(count)} unique${Math.abs(count) === 1 ? '' : 's'}` : '');
 const signed = count => (count ? `${count < 0 ? '−' : '+'}${Math.abs(count)}` : '');
 
-// How many items went in and out that the amount leaves out.
-function unpricedText(deltas) {
+// How many items went in and out that the amount leaves out. The question mark is
+// for a change to a stack from before the log, which has no known size.
+function unpricedText(deltas, unknown) {
   const sum = part => part.reduce((total, delta) => total + delta, 0);
-  const text = [sum(deltas.filter(delta => delta > 0)), sum(deltas.filter(delta => delta < 0))].map(signed).filter(Boolean).join('/');
+  const text = [sum(deltas.filter(delta => delta > 0)), sum(deltas.filter(delta => delta < 0))].map(signed).concat(unknown ? '?' : '').filter(Boolean).join('/');
   return text && `${text} NA`;
 }
 
@@ -47,11 +48,13 @@ export function nextUpdate(log, lastId, market, { now = Date.now(), minutes = DE
   if (!catalog.exalted) throw new Error('prices are not available');
   const events = replay(log).events.slice(last + 1);
   const members = [...new Set(events.map(event => event.who))].map(who => {
-    const net = [...netByName(events.filter(event => event.who === who))];
+    const own = events.filter(event => event.who === who);
+    const net = [...netByName(own)];
+    const unknown = own.some(event => !event.known && !event.delta);
     const worth = net.reduce((sum, [name, delta]) => sum + catalog.value(name, delta), 0);
     const uniques = net.filter(([name]) => catalog.item(name).rarity === 'unique').reduce((sum, [, delta]) => sum + delta, 0);
     const unpriced = net.filter(([name]) => catalog.item(name).price === null).map(([, delta]) => delta);
-    return { who, changes: [amountText(worth, catalog.exalted), uniquesText(uniques), unpricedText(unpriced)].filter(Boolean) };
+    return { who, changes: [amountText(worth, catalog.exalted), uniquesText(uniques), unpricedText(unpriced, unknown)].filter(Boolean) };
     // By name, so that it isn't a ranking.
   }).filter(({ changes }) => changes.length).sort((a, b) => a.who.localeCompare(b.who));
   // Moving things around changes nobody's total. It is counted again next time.
@@ -60,7 +63,7 @@ export function nextUpdate(log, lastId, market, { now = Date.now(), minutes = DE
   // The brackets around the link stop Discord from adding a preview of the site.
   let text = `**Guild contributions** since <t:${Math.floor(log[last].time / 1000)}:f> ([website](<${link}>))`;
   for (const [index, { who, changes }] of members.entries()) {
-    const line = `\n**${plainName(who)}** ${changes.map(change => `\`${change}\``).join(' ')}`;
+    const line = `\n**${plainName(who)}:** ${changes.map(change => `\`${change}\``).join(' ')}`;
     const rest = `\n-# and ${members.length - index} more`;
     if (text.length + line.length + rest.length > MAX_LENGTH) {
       text += rest;
