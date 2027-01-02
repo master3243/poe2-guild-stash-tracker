@@ -1,6 +1,6 @@
 import {
   bestGemLevel, classWeapons, collection, contributions, createCatalog, gearGroup, marketMoves, gemInfo, gemRequirement, netByName, ownership, parseCopiedItem, parseStash, replay, sessions, suits, tabLayout,
-} from './model.mjs?v=0.6.6';
+} from './model.mjs?v=0.6.7';
 
 const $ = id => document.getElementById(id);
 const DATA_POLL = 60_000;
@@ -212,23 +212,31 @@ function recompute() {
 }
 
 // Things count as new since the last time here, which ends after half an hour away.
+// Pages in other browser tabs share this, so it never goes back in time.
 function trackVisit() {
   const newest = app.events.at(-1)?.time ?? 0;
   const seen = store.json('seen', null);
-  if (app.since === null && seen) app.since = Date.now() - seen.at > VISIT_GAP ? seen.newest : seen.base;
-  store.set('seen', JSON.stringify({ base: app.since ?? newest, newest, at: Date.now() }));
+  if (seen) app.since = Date.now() - seen.at > VISIT_GAP ? seen.newest : Math.max(app.since ?? 0, seen.base);
+  store.set('seen', JSON.stringify({ base: app.since ?? newest, newest: Math.max(newest, seen?.newest ?? 0), at: Date.now() }));
 }
 
 // A visit in the activity is new until it is clicked, here or in a pop-up. That
-// is kept by log entry, so a visit that goes on afterwards is new again.
+// is kept by log entry, so a visit that goes on afterwards is marked again. Every
+// click is kept, as another browser tab may think differently about what is new.
+const CLICKS = 4000;
 const clicked = new Set(store.json('clicked', []));
 const unread = session => session.who !== me && session.events.some(event => fresh(event.time) && !clicked.has(event.id));
 function markRead(events) {
-  // Another browser tab may have added some.
   for (const id of [...store.json('clicked', []), ...events.map(event => event.id)]) clicked.add(id);
-  store.set('clicked', JSON.stringify(app.events.filter(event => fresh(event.time) && clicked.has(event.id)).map(event => event.id)));
-  for (const card of document.querySelectorAll('.haul')) card.drawNew();
+  store.set('clicked', JSON.stringify([...clicked].slice(-CLICKS)));
+  drawNews();
 }
+const drawNews = () => { for (const card of document.querySelectorAll('.haul')) card.drawNew(); };
+addEventListener('storage', event => {
+  if (event.key !== `${keyName}clicked`) return;
+  for (const id of store.json('clicked', [])) clicked.add(id);
+  drawNews();
+});
 
 /* ---------- Items ---------- */
 
@@ -477,9 +485,9 @@ function haul(session, { max = 12, opened = false } = {}) {
     main.replaceChildren(items.length ? cells(items, open) : '');
     extra.replaceChildren(open ? details() : '');
   };
-  const tag = h('span', { class: 'new-tag', title: 'Since your last visit, until you click it' }, 'New');
+  const tag = h('span', { class: 'new-tag' });
   const card = h('article', { class: 'haul', onclick: event => {
-    if (unread(session)) markRead(session.events);
+    markRead(session.events);
     // Items, links and the opened details keep their own clicks.
     if (!arrow.contains(event.target) && event.target.closest('button, a, .extra')) return;
     open = !open;
@@ -495,7 +503,10 @@ function haul(session, { max = 12, opened = false } = {}) {
   draw();
   card.drawNew = () => {
     const isNew = unread(session);
+    const more = session.events.some(event => clicked.has(event.id));
     tag.hidden = !isNew;
+    tag.textContent = more ? 'Updated' : 'New';
+    tag.title = more ? 'More was added or taken since you clicked it' : 'Since your last visit, until you click it';
     card.classList.toggle('new', isNew);
   };
   card.drawNew();
@@ -1686,7 +1697,9 @@ async function refresh() {
       drawLatest?.();
       changed = true;
     } else if (changed) recompute();
+    const since = app.since;
     trackVisit();
+    if (app.since !== since) changed = true;
     // Don't pull the page out from under an open item or an open menu.
     if (changed && document.activeElement?.tagName !== 'SELECT') render();
     else freshness();
@@ -1731,7 +1744,8 @@ $('clock').addEventListener('click', () => {
 // What one member did in an update, in a window over the page.
 function openUpdate(events) {
   hideTip();
-  markRead(events);
+  // The pop-up may be only the last part of a longer visit.
+  markRead(app.sessions.filter(session => session.events.some(event => events.some(({ id }) => id === event.id))).flatMap(session => session.events));
   const dialog = $('breakdown');
   dialog.replaceChildren(closeButton(dialog),
     h('header', null, h('h2', null, 'New in the stash')),
