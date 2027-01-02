@@ -21,6 +21,7 @@ from windows_credentials import read_credential, save_credential
 ROOT = Path(__file__).resolve().parents[1]
 CSV_NAME = "stash.csv"
 SYNC_COUNT_PREFIX = "stash-sync-count="
+SYNC_PINGS_PREFIX = "stash-sync-pings="
 
 
 class ExportResult(IntEnum):
@@ -324,6 +325,9 @@ def main():
     except KeyboardInterrupt:
         print("\nSync cancelled.", file=sys.stderr)
         return ExportResult.CANCELLED
+    finally:
+        if unattended:
+            print(f"{SYNC_PINGS_PREFIX}{GuildHistory.requests}", flush=True)
     return ExportResult.UPDATED if unattended and updated else ExportResult.UNCHANGED
 
 

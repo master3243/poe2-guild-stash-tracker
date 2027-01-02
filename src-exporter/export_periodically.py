@@ -11,7 +11,7 @@ import time
 from ctypes import windll
 from datetime import datetime
 
-from sync_guild_stash import ROOT, SYNC_COUNT_PREFIX, ExportError, ExportResult, exclusive_lock
+from sync_guild_stash import ROOT, SYNC_COUNT_PREFIX, SYNC_PINGS_PREFIX, ExportError, ExportResult, exclusive_lock
 
 MIN_INTERVAL = 1
 IDLE_CAPS = (
@@ -22,6 +22,7 @@ IDLE_CAPS = (
 MAX_INTERVAL = 24 * 60
 MAX_JITTER = 0.15
 SKIP_CHANCE = 0.05
+LOG_NAME = "sync.log"
 SET_FOREGROUND_WARNING = 0x00010030
 STOP_MESSAGES = {
     ExportResult.COOKIE_REQUIRED: "The Path of Exile cookie is missing or was rejected. Run export.cmd and remember a fresh cookie.",
@@ -73,6 +74,21 @@ def format_delay(seconds):
     return " ".join(parts[:2]) or "0s"
 
 
+def describe(count, pings):
+    """What a sync found, and how many requests it sent to Path of Exile."""
+    movements = "no movements" if count == 0 else f"{'?' if count is None else count} new movement{'' if count == 1 else 's'}"
+    return f"{movements} ({'?' if pings is None else pings} ping{'' if pings == 1 else 's'})"
+
+
+def append_log(path, text):
+    try:
+        with path.open("a", encoding="utf-8") as log:
+            log.write(text + "\n")
+    except OSError as error:
+        # A log held open elsewhere must not stop the syncing.
+        print(f"Could not write {path.name}: {error}", file=sys.stderr, flush=True)
+
+
 class ConsoleLine:
     def __init__(self):
         self.live = sys.stdout.isatty()
@@ -99,6 +115,7 @@ class ConsoleLine:
 def run_export(root, progress):
     lines = []
     count = None
+    pings = None
     with subprocess.Popen(
         ["cmd.exe", "/d", "/c", "export.cmd", "--unattended"],
         cwd=root, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -107,6 +124,11 @@ def run_export(root, progress):
     ) as process:
         for raw in process.stdout:
             line = raw.rstrip()
+            if line.startswith(SYNC_PINGS_PREFIX):
+                value = line.removeprefix(SYNC_PINGS_PREFIX)
+                if value.isdecimal():
+                    pings = int(value)
+                continue
             lines.append(line)
             if line.startswith(SYNC_COUNT_PREFIX):
                 value = line.removeprefix(SYNC_COUNT_PREFIX)
@@ -123,15 +145,15 @@ def run_export(root, progress):
 
     if result in (ExportResult.UNCHANGED, ExportResult.UPDATED):
         if count is not None:
-            return result, count, ""
-        return ExportResult.FAILED, None, "Exporter did not report its movement count."
+            return result, count, pings, ""
+        return ExportResult.FAILED, None, pings, "Exporter did not report its movement count."
     if result == ExportResult.CANCELLED:
-        return result, count, "Cancelled"
+        return result, count, pings, "Cancelled"
 
     prefixes = ("SANITY CHECK FAILED:", "Cookie required:", "Publish failed:", "Sync failed:")
     details = next((line.strip() for prefix in prefixes for line in reversed(lines) if line.startswith(prefix)),
                    lines[-1].strip() if lines else f"Exporter exited with code {result}.")
-    return result, count, details
+    return result, count, pings, details
 
 
 def warn(message):
@@ -150,19 +172,21 @@ def monitor_exports(root):
         while True:
             started = datetime.now()
             mode = "Manual" if manual else "Auto"
-            prefix = f"{started:%Y-%m-%d %H:%M:%S} | {mode}"
-            def update(status, count=None, *, final=False):
-                count_label = count if count is not None else "?"
-                line.write(f"{count_label} new movements | {prefix} | {status}", final=final)
+            def update(status, count=None, pings=None, *, final=False):
+                found = f"{describe(count, pings)} | " if final or count is not None else ""
+                text = f"{started:%Y-%m-%d %H:%M:%S} | {found}{mode} | {status}"
+                line.write(text, final=final)
+                if final:
+                    append_log(output / LOG_NAME, text)
 
             update("Checking stash")
             try:
-                result, count, details = run_export(root, update)
+                result, count, pings, details = run_export(root, update)
             except KeyboardInterrupt:
                 update("Cancelled | Stopped", final=True)
                 return 0
             except OSError as error:
-                result, count, details = ExportResult.FAILED, None, str(error)
+                result, count, pings, details = ExportResult.FAILED, None, None, str(error)
 
             # Enter pressed during an in-flight export is covered by that export.
             if sys.stdin.isatty():
@@ -170,7 +194,7 @@ def monitor_exports(root):
                     msvcrt.getwch()
 
             if result not in (ExportResult.UNCHANGED, ExportResult.UPDATED):
-                update(f"{details} | Stopped", count, final=True)
+                update(f"{details} | Stopped", count, pings, final=True)
                 if result == ExportResult.CANCELLED:
                     return 0
                 warn(STOP_MESSAGES.get(result, "The export failed. See the console for details, then restart."))
@@ -186,7 +210,7 @@ def monitor_exports(root):
 
             status = "Published" if updated else "No changes"
             remaining = format_delay(deadline - time.monotonic())
-            update(f"{status} | Next sync in {remaining}", count, final=True)
+            update(f"{status} | Next sync in {remaining}", count, pings, final=True)
             try:
                 manual = wait_for_poll(deadline, line)
             except KeyboardInterrupt:

@@ -67,6 +67,9 @@ def retry_delay(header, attempt):
 
 
 class GuildHistory:
+    # Every request sent to Path of Exile by this process, retries included.
+    requests = 0
+
     def __init__(self, guild, session):
         self.url = f"{ORIGIN}/api/guild/{guild}/stash/history"
         self.headers = {
@@ -79,6 +82,7 @@ class GuildHistory:
     def fetch(self, parameters):
         request = Request(f"{self.url}?{urlencode(parameters)}", headers=self.headers)
         for attempt in range(4):
+            GuildHistory.requests += 1
             try:
                 with self.opener.open(request, timeout=30) as response:
                     return json.load(response)
