@@ -2,7 +2,7 @@ Dashboard: https://master3243.github.io/poe2-guild-stash-tracker/
 
 - `export_once.cmd` reads new guild stash history and publishes it, encrypted.
 - `export_periodically.cmd` keeps doing that, and adds a line per sync to `exported/sync.log`. Its pings are the requests sent to Path of Exile.
-- Both can post to Discord how much each member's contributions changed, in worth and in uniques, at most about once an hour. Put a webhook's URL in `exported/config.json` as `discord_webhook_url`. Member names and amounts are posted unencrypted.
+- Both can post to Discord how much each member's contributions changed, in worth and in uniques. Put a webhook's URL in `exported/config.json` as `discord_webhook_url`. `discord_update_freq_minutes` sets how long after the last item in one message the next may come, 60 if it isn't there. Member names and amounts are posted unencrypted.
 - `src-market/build.mjs` fetches public prices and item data. The deploy runs it on every push, every publish, and every three hours, and reuses the prices on the site while they are under an hour old. Once a day it also looks up a rough dollar price of a divine, just for fun.
 - `site/model.mjs` replays the history to work out what is in the stash now. `node --test tests/` checks it.
 

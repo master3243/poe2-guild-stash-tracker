@@ -7,7 +7,8 @@ import { pathToFileURL } from 'node:url';
 import { createCatalog, netByName, parseLog, replay } from '../site/model.mjs';
 import { loadConfig, output, saveConfig, site } from './publish.mjs';
 
-const HOUR = 60 * 60_000;
+const MINUTE = 60_000;
+const DEFAULT_FREQUENCY = 60;
 const MAX_MEMBERS = 25;
 const MAX_NAME = 14;
 // The gold of the site.
@@ -59,13 +60,13 @@ export function table(head, rows) {
 
 // What to do after a sync: null for nothing, otherwise the newest movement's id
 // to remember, with the card to post unless this is the first time.
-export function nextUpdate(log, lastId, market, now = Date.now()) {
+export function nextUpdate(log, lastId, market, now = Date.now(), minutes = DEFAULT_FREQUENCY) {
   const newest = log.at(-1);
   if (!newest) return null;
   const last = log.findIndex(entry => entry.id === lastId);
   // Start from here instead of posting everything from before.
   if (last < 0) return { id: newest.id };
-  if (last === log.length - 1 || now - log[last].time <= HOUR) return null;
+  if (last === log.length - 1 || now - log[last].time <= minutes * MINUTE) return null;
 
   const catalog = createCatalog(market);
   if (!catalog.exalted) throw new Error('prices are not available');
@@ -99,6 +100,8 @@ async function main() {
   const webhook = config.discord_webhook_url;
   if (!webhook) return;
   if (typeof webhook !== 'string' || !webhookPattern.test(webhook)) throw new Error('discord_webhook_url in exported/config.json is not a Discord webhook URL');
+  const minutes = config.discord_update_freq_minutes ?? DEFAULT_FREQUENCY;
+  if (!Number.isFinite(minutes) || minutes < 0) throw new Error('discord_update_freq_minutes in exported/config.json must be a number of minutes, like 60');
 
   const log = parseLog(readFileSync(join(output, 'stash.csv'), 'utf-8'));
   const request = async (what, url, options) => {
@@ -108,7 +111,7 @@ async function main() {
     return response;
   };
   const market = await (await request('the price list', new URL('market.json', site), { cache: 'no-store' })).json();
-  const update = nextUpdate(log, config.last_discord_item_id, market);
+  const update = nextUpdate(log, config.last_discord_item_id, market, Date.now(), minutes);
   if (!update) return;
   if (update.card) {
     await request('Discord', webhook, {

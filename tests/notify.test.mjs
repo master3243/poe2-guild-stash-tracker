@@ -18,10 +18,12 @@ test('the first run only remembers where the log ends', () => {
   assert.equal(nextUpdate([], undefined, market), null);
 });
 
-test('an update waits for an hour and for something new', () => {
+test('an update waits for the chosen time, an hour by default, and for something new', () => {
   const log = read([0, 'a#1234', 'added', '10× Divine Orb'], [5, 'a#1234', 'modified', '13× Divine Orb'], [6, 'b_c#9', 'modified', '11× Divine Orb'], [7, 'b_c#9', 'added', '50× Exalted Orb', 1]);
   assert.equal(nextUpdate(log, '1', market, at(60)), null);
   assert.equal(nextUpdate(log, '4', market, at(500)), null);
+  assert.equal(nextUpdate(log, '1', market, at(61), 90), null);
+  assert.equal(nextUpdate(log, '1', market, at(16), 15).id, '4');
   const { id, card } = nextUpdate(log, '1', market, at(61));
   assert.equal(id, '4');
   assert.equal(card.description, `Since <t:${start / 1000}:f>\n\`\`\`\nPlayer     Value\n────────────────\na         +3 div\nb_c     −1.5 div\n\`\`\``);
