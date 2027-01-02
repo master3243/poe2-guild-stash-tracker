@@ -12,6 +12,7 @@ import webbrowser
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from enum import IntEnum
+from functools import partial
 from pathlib import Path
 
 from fetch_guild_stash import ORIGIN, ExportError, GuildAccessError, GuildHistory, get_session, movements, write_export, year_ago
@@ -116,11 +117,12 @@ def load_archive(config_path, raw_directory, *, rebuild_empty=False):
     return config, entries
 
 
-def fetch_new(history, now, entries):
+def fetch_new(history, now, entries, *, session=None):
+    fetch = partial(history.fetch, session=session)
     end = int(now.timestamp())
     if not entries:
         start = int(year_ago(now).timestamp())
-        return sorted((entry for _, _, entry in movements(history.fetch, start, end)), key=event_key)
+        return sorted((entry for _, _, entry in movements(fetch, start, end)), key=event_key)
 
     last_key = event_key(entries[-1])
     if end < last_key[0]:
@@ -129,7 +131,7 @@ def fetch_new(history, now, entries):
     start = max(0, last_key[0] - 1)
     known_ids = {event_key(entry)[1] for entry in entries}
     new_entries = []
-    for _, _, entry in movements(history.fetch, start, end):
+    for _, _, entry in movements(fetch, start, end):
         key = event_key(entry)
         if key > last_key and key[1] not in known_ids:
             new_entries.append(entry)
@@ -137,13 +139,18 @@ def fetch_new(history, now, entries):
     return sorted(new_entries, key=event_key)
 
 
-def fetch_with_session(guild, now, entries, *, unattended=False):
+def fetch_with_session(config, now, entries, *, unattended=False):
+    guild = str(config["guild_id"])
+    history = GuildHistory(guild, config)
+    if not history.requires_session:
+        return fetch_new(history, now, entries)
+
     if os.environ.get("POESESSID"):
         try:
             session = get_session()
         except ExportError as error:
             raise GuildAccessError(str(error)) from None
-        return fetch_new(GuildHistory(guild, session), now, entries)
+        return fetch_new(history, now, entries, session=session)
 
     target = f"PoE2 Guild Stash/{guild}"
     try:
@@ -155,7 +162,7 @@ def fetch_with_session(guild, now, entries, *, unattended=False):
     if saved:
         print("Using saved POESESSID.", flush=True)
         try:
-            return fetch_new(GuildHistory(guild, saved), now, entries)
+            return fetch_new(history, now, entries, session=saved)
         except GuildAccessError:
             if unattended:
                 raise
@@ -173,7 +180,7 @@ def fetch_with_session(guild, now, entries, *, unattended=False):
         print(f"Guild history: {url}")
     print("Firefox: F12 > Storage > Cookies. Copy POESESSID.")
     session = get_session()
-    new_entries = fetch_new(GuildHistory(guild, session), now, entries)
+    new_entries = fetch_new(history, now, entries, session=session)
     if sys.stdin.isatty() and input("Remember this cookie in Windows Credential Manager? [y/N] ").strip().lower() in {"y", "yes"}:
         try:
             save_credential(target, session)
@@ -291,7 +298,7 @@ def sync(root, *, publish=False, publish_only=False, unattended=False):
         now = datetime.now(timezone.utc).replace(microsecond=0)
         start = config["last_date"] if entries else year_ago(now).isoformat()
         print(f"Fetching movements from {start} through {now.isoformat()}.", flush=True)
-        new_entries = fetch_with_session(str(config["guild_id"]), now, entries, unattended=unattended)
+        new_entries = fetch_with_session(config, now, entries, unattended=unattended)
         save_archive(config_path, raw_directory, csv_path, config, entries, new_entries)
         load_archive(config_path, raw_directory)
         if unattended:
