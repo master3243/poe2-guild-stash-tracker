@@ -140,7 +140,7 @@ async function main() {
   try {
     github(['auth', 'status', '--hostname', 'github.com'], true);
   } catch {
-    throw new Error('Sign in once with src-exporter/sign-in.cmd, then rerun export.cmd.');
+    throw new Error('Sign in once with src-exporter/sign-in.cmd, then rerun export_once.cmd.');
   }
 
   const remote = await releaseAsset();

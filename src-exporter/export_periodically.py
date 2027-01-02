@@ -25,7 +25,7 @@ SKIP_CHANCE = 0.05
 LOG_NAME = "sync.log"
 SET_FOREGROUND_WARNING = 0x00010030
 STOP_MESSAGES = {
-    ExportResult.COOKIE_REQUIRED: "The Path of Exile cookie is missing or was rejected. Run export.cmd and remember a fresh cookie.",
+    ExportResult.COOKIE_REQUIRED: "The Path of Exile cookie is missing or was rejected. Run export_once.cmd and remember a fresh cookie.",
     ExportResult.SANITY_FAILED: "The stash archive failed its sanity check. See the console for what to fix, then restart.",
 }
 
@@ -117,7 +117,7 @@ def run_export(root, progress):
     count = None
     pings = None
     with subprocess.Popen(
-        ["cmd.exe", "/d", "/c", "export.cmd", "--unattended"],
+        ["cmd.exe", "/d", "/c", "export_once.cmd", "--unattended"],
         cwd=root, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
         env={**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1"},
         encoding="utf-8", errors="replace",

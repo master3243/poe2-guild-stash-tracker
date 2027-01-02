@@ -162,7 +162,7 @@ def fetch_with_session(guild, now, entries, *, unattended=False):
             print("Saved cookie was rejected. Paste a current one.", file=sys.stderr)
 
     if unattended:
-        raise GuildAccessError("No saved POESESSID. Run export.cmd and choose to remember the cookie.")
+        raise GuildAccessError("No saved POESESSID. Run export_once.cmd and choose to remember the cookie.")
 
     url = f"{ORIGIN}/guild/profile/{guild}/stash-history"
     try:
