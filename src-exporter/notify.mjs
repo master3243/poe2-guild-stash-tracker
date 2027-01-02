@@ -35,7 +35,7 @@ const plainName = account => account.replace(/#\d+$/, '').replace(/[\\*_~`|<>[\]
 
 // What to do after a sync: null for nothing, otherwise the newest movement's id
 // to remember, with the message to post unless this is the first time.
-export function nextUpdate(log, lastId, market, now = Date.now(), minutes = DEFAULT_FREQUENCY) {
+export function nextUpdate(log, lastId, market, { now = Date.now(), minutes = DEFAULT_FREQUENCY, link = site } = {}) {
   const newest = log.at(-1);
   if (!newest) return null;
   const last = log.findIndex(entry => entry.id === lastId);
@@ -58,7 +58,7 @@ export function nextUpdate(log, lastId, market, now = Date.now(), minutes = DEFA
   if (!members.length) return null;
 
   // The brackets around the link stop Discord from adding a preview of the site.
-  let text = `### [Guild contributions](<${site}>)\n-# Since <t:${Math.floor(log[last].time / 1000)}:f>`;
+  let text = `**Guild contributions** since <t:${Math.floor(log[last].time / 1000)}:f> ([website](<${link}>))`;
   for (const [index, { who, changes }] of members.entries()) {
     const line = `\n**${plainName(who)}** ${changes.map(change => `\`${change}\``).join(' ')}`;
     const rest = `\n-# and ${members.length - index} more`;
@@ -87,7 +87,9 @@ async function main() {
     return response;
   };
   const market = await (await request('the price list', new URL('market.json', site), { cache: 'no-store' })).json();
-  const update = nextUpdate(log, config.last_discord_item_id, market, Date.now(), minutes);
+  // Opens the stash right away, for anyone who can read the channel.
+  const link = `${site}#${new URLSearchParams({ ...(config.dashboard_key && { key: config.dashboard_key }), view: 'activity' })}`;
+  const update = nextUpdate(log, config.last_discord_item_id, market, { minutes, link });
   if (!update) return;
   if (update.text) {
     await request('Discord', webhook, {
