@@ -210,11 +210,18 @@ dialog .body li { display: flex; justify-content: space-between; gap: 1rem; padd
 
 .haul { padding: 0.8rem 0; border-top: 1px solid var(--line); display: grid; gap: 0.55rem; }
 .haul:first-of-type { border-top: 0; padding-top: 0; } p.quiet + .haul:not(.new) { padding-top: 0.5rem; }
-.haul { container-type: inline-size; cursor: pointer; } .haul:hover > .line .arrow { color: var(--gold); }
+.haul { container-type: inline-size; position: relative; isolation: isolate; cursor: pointer; }
+/* The whole card lights up where a click opens or closes it, so not over its opened details. */
+.haul::before { content: ''; position: absolute; z-index: -1; inset: 0 -0.6rem; border-radius: 4px; transition: background 0.15s; } .haul.new::before { inset: 0; } .haul:first-of-type:not(.new)::before { top: -0.2rem; }
+@media (hover: hover) {
+  .haul:hover:not(:has(:is(.extra, .every):hover))::before { background: #d9b36c1c; }
+  .haul:hover:not(:has(:is(.extra, .every):hover)) > .line .arrow { border-color: var(--gold); background: #d9b36c33; color: #fff2d6; }
+}
+.haul:active:not(:has(:is(.extra, .every, .cell):active))::before { background: #d9b36c2e; }
 .haul .line { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 0.35rem 0.75rem; }
 .bubbles { display: flex; flex-wrap: wrap; justify-content: end; gap: 0.3rem 0.4rem; } .bubbles .moved { margin: 0; min-width: 4.1em; text-align: center; }
 .bubbles .price { min-width: 5em; } .bubbles .when { display: inline-flex; align-items: center; justify-content: center; gap: 0.35em; min-width: 6.4em; } .when .icon { width: 0.95em; height: 0.95em; } .moved.gap { visibility: hidden; } .moved.when { color: var(--dim); font-weight: 400; }
-.haul .arrow { justify-self: end; display: grid; place-items: center; width: 1.8rem; height: 1.8rem; color: var(--dim); } .arrow .icon { transition: transform 0.2s; } .arrow[aria-expanded=true] .icon { transform: rotate(180deg); }
+.haul .arrow { justify-self: end; display: grid; place-items: center; width: 1.8rem; height: 1.8rem; border: 1px solid var(--line); border-radius: 50%; color: var(--dim); transition: background 0.15s, border-color 0.15s; } .arrow .icon { transition: transform 0.2s; } .arrow[aria-expanded=true] .icon { transform: rotate(180deg); }
 @container (max-width: 32rem) { .haul .line { grid-template-columns: minmax(0, 1fr) auto; } .haul .bubbles { grid-area: 2 / 1 / auto / -1; gap: 0.25rem; } .bubbles .moved { min-width: 3.9em; padding-inline: 0.3em; font-size: 0.84em; } .bubbles .price { min-width: 4.8em; } .bubbles .when { min-width: 5.8em; } }
 .extra-slot:empty { display: none; } .every { margin-top: 0.7rem; cursor: auto; }
 /* The same items again by tab: set in and smaller, so they read as parts of the row above. */
@@ -349,6 +356,7 @@ dialog:has(.update) { width: min(44rem, calc(100vw - 1.5rem)); } dialog .update 
   .well { padding: 0.6rem; }
   .level { grid-template-columns: 1fr 5.5rem; } .level input[type=range] { grid-column: 1 / -1; grid-row: 2; }
   .tiles { grid-template-columns: repeat(auto-fill, minmax(5.4rem, 1fr)); }
+  .haul::before { inset-inline: -0.5rem; } .haul.new { margin-inline: -0.5rem; padding-inline: 0.5rem; }
   .haul :is(.cell, .rest) { width: 2.7rem; } .haul .extra :is(.cell, .rest) { width: 2rem; } .extra { margin-left: 0.3rem; padding-left: 0.7rem; }
   .grid .qty { font-size: 0.72rem; left: 1px; }
   .shelves .tile { width: 5.4rem; }
