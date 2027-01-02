@@ -8,6 +8,7 @@ const market = { rates: { exalted: 100 }, items: { 'Exalted Orb': [0.01, 'Curren
 const start = Date.UTC(2026, 0, 1);
 const read = (...rows) => parseLog('Date,Id,League,Account,Action,Stash,Item,X,Y\n' + rows.map(([minute, who, action, item, x = 0], index) =>
   `${new Date(start + minute * 60_000).toISOString()},${index + 1},L,${who},${action},T,"${item}",${x},0`).join('\n') + '\n');
+const cards = update => update.card.fields.map(({ name, value }) => [name, value]);
 const at = minute => start + minute * 60_000;
 
 test('the first run only remembers where the log ends', () => {
@@ -21,15 +22,19 @@ test('an update waits for an hour and for something new', () => {
   const log = read([0, 'a#1234', 'added', '10× Divine Orb'], [5, 'a#1234', 'modified', '13× Divine Orb'], [6, 'b_c#9', 'modified', '11× Divine Orb'], [7, 'b_c#9', 'added', '50× Exalted Orb', 1]);
   assert.equal(nextUpdate(log, '1', market, at(60)), null);
   assert.equal(nextUpdate(log, '4', market, at(500)), null);
-  assert.deepEqual(nextUpdate(log, '1', market, at(61)), { id: '4', text: `Contributions since <t:${start / 1000}:f>\na **+3 div**\nb\\_c **−1.5 div**` });
+  const { id, card } = nextUpdate(log, '1', market, at(61));
+  assert.equal(id, '4');
+  assert.equal(card.description, `Since <t:${start / 1000}:f>`);
+  assert.deepEqual(card.fields, [{ name: '🟢 a', value: '**+3 div**', inline: true }, { name: '🔴 b\\_c', value: '**−1.5 div**', inline: true }]);
+  assert.equal(card.footer, undefined);
 });
 
 test('uniques are counted when their number changed', () => {
   const log = read([0, 'z', 'added', 'Dawn Iron Ring'], [1, 'a', 'added', 'Dawn Iron Ring', 1], [1, 'a', 'added', 'Dusk Old Boots', 2],
     [2, 'b', 'removed', 'Dawn Iron Ring'], [3, 'c', 'added', 'Dusk Old Boots', 3],
     [4, 'd', 'removed', 'Dusk Old Boots', 2], [5, 'd', 'added', 'Dusk Old Boots', 4], [6, 'd', 'added', 'Divine Orb', 5]);
-  assert.deepEqual(nextUpdate(log, '1', market, at(90)).text.split('\n').slice(1),
-    ['a **+2 div, +2 uniques**', 'd **+1 div**', 'c **+1 unique**', 'b **−2 div, −1 unique**']);
+  assert.deepEqual(cards(nextUpdate(log, '1', market, at(90))),
+    [['🟢 a', '**+2 div**\n+2 uniques'], ['🟢 d', '**+1 div**'], ['⚪ c', '+1 unique'], ['🔴 b', '**−2 div**\n−1 unique']]);
 });
 
 test('moving things around is not an update', () => {
@@ -37,21 +42,21 @@ test('moving things around is not an update', () => {
   assert.equal(nextUpdate(log, '1', market, at(90)), null);
 });
 
-test('an update needs prices and fits in one message', () => {
+test('an update needs prices and fits in one card', () => {
   const rows = [[0, 'a', 'added', 'Divine Orb']];
   for (let index = 1; index <= 250; index++) rows.push([1, `member-with-a-long-name-${index}`, 'added', 'Divine Orb', index]);
   const log = read(...rows);
   assert.throws(() => nextUpdate(log, '1', null, at(90)), /prices/);
-  const { text } = nextUpdate(log, '1', market, at(90));
-  assert.ok(text.length <= 2000);
-  const more = Number(/\nand (\d+) more$/.exec(text)[1]);
-  assert.equal(text.split('\n').length - 2 + more, 250);
+  const { card } = nextUpdate(log, '1', market, at(90));
+  assert.equal(card.fields.length, 25);
+  assert.equal(card.footer.text, 'and 225 more');
+  assert.ok(JSON.stringify(card).length < 6000);
 });
 
 test('items without a price are mentioned', () => {
   const log = read([0, 'z', 'added', 'Doom Ring'], [1, 'a', 'added', 'Divine Orb', 1], [1, 'a', 'added', 'Gloom Ring', 2], [2, 'a', 'added', '3× Odd Shard', 3],
     [3, 'a', 'removed', 'Doom Ring'], [4, 'b', 'removed', 'Gloom Ring', 2], [5, 'c', 'removed', '3× Odd Shard', 3], [6, 'c', 'added', '3× Odd Shard', 4]);
-  assert.deepEqual(nextUpdate(log, '1', market, at(90)).text.split('\n').slice(1), ['a **+1 div, +4/−1 N/A price**', 'b **−1 N/A price**']);
+  assert.deepEqual(cards(nextUpdate(log, '1', market, at(90))), [['🟢 a', '**+1 div**\n+4/−1 NA'], ['⚪ b', '−1 NA']]);
 });
 
 test('amounts are in divines from a tenth up', () => {

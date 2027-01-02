@@ -8,7 +8,10 @@ import { createCatalog, netByName, parseLog, replay } from '../site/model.mjs';
 import { loadConfig, output, saveConfig, site } from './publish.mjs';
 
 const HOUR = 60 * 60_000;
-const MAX_LENGTH = 2000;
+// Discord allows 25 fields in a card.
+const MAX_MEMBERS = 25;
+const UP = 0x57a05a;
+const DOWN = 0xc0504a;
 const webhookPattern = /^https:\/\/(?:(?:ptb|canary)\.)?discord(?:app)?\.com\/api\/(?:v\d+\/)?webhooks\/\d+\/[\w-]+$/;
 
 // Divines from a tenth up, always with their fraction, and exalted orbs below that.
@@ -27,13 +30,13 @@ function unpricedText(deltas) {
   const sum = part => part.reduce((total, delta) => total + Math.abs(delta), 0);
   const [added, taken] = [sum(deltas.filter(delta => delta > 0)), sum(deltas.filter(delta => delta < 0))];
   const text = [added && `+${added}`, taken && `−${taken}`].filter(Boolean).join('/');
-  return text && `${text} N/A price`;
+  return text && `${text} NA`;
 }
 
 const plainName = account => account.replace(/#\d+$/, '').replace(/[\\*_~`|<>[\]()#@:-]/g, '\\$&');
 
 // What to do after a sync: null for nothing, otherwise the newest movement's id
-// to remember, with the message to post unless this is the first time.
+// to remember, with the card to post unless this is the first time.
 export function nextUpdate(log, lastId, market, now = Date.now()) {
   const newest = log.at(-1);
   if (!newest) return null;
@@ -45,31 +48,31 @@ export function nextUpdate(log, lastId, market, now = Date.now()) {
   const catalog = createCatalog(market);
   if (!catalog.exalted) throw new Error('prices are not available');
   const events = replay(log).events.slice(last + 1);
-  const lines = [...new Set(events.map(event => event.who))].map(who => {
-    const net = netByName(events.filter(event => event.who === who));
-    const uniques = [...net].filter(([name]) => catalog.item(name).rarity === 'unique');
-    return {
-      who, worth: [...net].reduce((sum, [name, delta]) => sum + catalog.value(name, delta), 0),
-      uniques: uniques.reduce((sum, [, delta]) => sum + delta, 0),
-      unpriced: [...net].filter(([name]) => catalog.item(name).price === null).map(([, delta]) => delta),
-    };
-  }).sort((a, b) => b.worth - a.worth)
-    .map(({ who, worth, uniques, unpriced }) => [who, [amountText(worth, catalog.exalted), uniquesText(uniques), unpricedText(unpriced)].filter(Boolean)])
-    .filter(([, changes]) => changes.length)
-    .map(([who, changes]) => `${plainName(who)} **${changes.join(', ')}**`);
+  const members = [...new Set(events.map(event => event.who))].map(who => {
+    const net = [...netByName(events.filter(event => event.who === who))];
+    const worth = net.reduce((sum, [name, delta]) => sum + catalog.value(name, delta), 0);
+    const uniques = net.filter(([name]) => catalog.item(name).rarity === 'unique').reduce((sum, [, delta]) => sum + delta, 0);
+    const unpriced = net.filter(([name]) => catalog.item(name).price === null).map(([, delta]) => delta);
+    const amount = amountText(worth, catalog.exalted);
+    return { who, worth, amount, changes: [amount && `**${amount}**`, uniquesText(uniques), unpricedText(unpriced)].filter(Boolean) };
+  }).filter(({ changes }) => changes.length).sort((a, b) => b.worth - a.worth);
   // Moving things around changes nobody's total. It is counted again next time.
-  if (!lines.length) return null;
+  if (!members.length) return null;
 
-  let text = `Contributions since <t:${Math.floor(log[last].time / 1000)}:f>`;
-  for (const [index, line] of lines.entries()) {
-    const rest = `\nand ${lines.length - index} more`;
-    if (text.length + line.length + 1 + rest.length > MAX_LENGTH) {
-      text += rest;
-      break;
-    }
-    text += `\n${line}`;
-  }
-  return { id: newest.id, text };
+  const left = members.length - MAX_MEMBERS;
+  return {
+    id: newest.id,
+    card: {
+      title: 'Guild contributions',
+      url: site,
+      description: `Since <t:${Math.floor(log[last].time / 1000)}:f>`,
+      color: members.reduce((sum, { worth }) => sum + worth, 0) < 0 ? DOWN : UP,
+      fields: members.slice(0, MAX_MEMBERS).map(({ who, worth, amount, changes }) => ({
+        name: `${!amount ? '⚪' : worth > 0 ? '🟢' : '🔴'} ${plainName(who)}`, value: changes.join('\n'), inline: true,
+      })),
+      ...(left > 0 && { footer: { text: `and ${left} more` } }),
+    },
+  };
 }
 
 async function main() {
@@ -88,15 +91,15 @@ async function main() {
   const market = await (await request('the price list', new URL('market.json', site), { cache: 'no-store' })).json();
   const update = nextUpdate(log, config.last_discord_item_id, market);
   if (!update) return;
-  if (update.text) {
+  if (update.card) {
     await request('Discord', webhook, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ content: update.text, allowed_mentions: { parse: [] } }),
+      body: JSON.stringify({ embeds: [update.card], allowed_mentions: { parse: [] } }),
     });
   }
   saveConfig({ ...config, last_discord_item_id: update.id });
-  console.log(update.text ? 'Discord: posted an update' : 'Discord: updates start with the next movement');
+  console.log(update.card ? 'Discord: posted an update' : 'Discord: updates start with the next movement');
 }
 
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
