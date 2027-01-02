@@ -76,7 +76,7 @@ export function nextUpdate(log, lastId, market, { now = Date.now(), minutes = DE
 
   // The brackets around the link stop Discord from adding a preview of the site.
   const footer = `\n[Website](<${link}>)`;
-  let text = thieves ? '**Hanin wa:**' : '**Guild update:**';
+  let text = thieves ? '**Hannin wa:**' : '**Guild update:**';
   for (const [index, { who, changes }] of members.entries()) {
     const line = `\n**${plainName(who)}:** ${changes.map(change => `\`${change}\``).join(' ')}`;
     const rest = `\n-# and ${members.length - index} more`;
