@@ -277,7 +277,7 @@ def publish_dashboard(root):
 
 
 def notify_discord(root):
-    """Post contribution changes. It prints its own problems and never fails a sync."""
+    """Post contribution changes and thefts. It prints its own problems and never fails a sync."""
     try:
         subprocess.run(["node", str(root / "src-exporter" / "notify.mjs")], check=False)
     except OSError as error:
@@ -289,8 +289,12 @@ def warn_without_discord(root):
         config = load_json(root / "exported" / "config.json")
     except SanityError:
         return  # The sync explains what is wrong with the file.
-    if isinstance(config, dict) and not config.get("discord_webhook_url"):
-        print("WARNING: Discord updates are off. Add discord_webhook_url to exported/config.json to turn them on.\n", flush=True)
+    if not isinstance(config, dict):
+        return
+    feeds = (("Discord updates", "discord_webhook_url"), ("Discord thief updates", "discord_thieves_webhook_url"))
+    missing = [f"WARNING: {name} are off. Add {key} to exported/config.json to turn them on." for name, key in feeds if not config.get(key)]
+    if missing:
+        print("\n".join(missing) + "\n", flush=True)
 
 
 def sync(root, *, publish=False, publish_only=False, unattended=False):

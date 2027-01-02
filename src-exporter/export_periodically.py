@@ -151,7 +151,7 @@ def run_export(root, progress):
 
     if result in (ExportResult.UNCHANGED, ExportResult.UPDATED):
         if count is not None:
-            discord = next((line for line in lines if line.startswith("Discord: ")), "")
+            discord = " | ".join(line.strip() for line in lines if line.startswith(("Discord: ", "Discord thieves: ")))
             return result, count, pings, discord
         return ExportResult.FAILED, None, pings, "Exporter did not report its movement count."
     if result == ExportResult.CANCELLED:

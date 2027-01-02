@@ -68,3 +68,26 @@ test('amounts are in divines from a tenth up', () => {
   assert.deepEqual([2.344, -12.6, 0.5, 0.1, -0.0999, 0.05, -0.004, 0.0001, 0].map(value => amountText(value, 342)),
     ['+2.34div', '−12.6div', '+0.5div', '+0.1div', '−34ex', '+17ex', '−1.4ex', null, null]);
 });
+
+test('the thieves feed only has what was taken and not put back', () => {
+  const thieves = (...rows) => nextUpdate(read([0, 'z', 'added', '20× Divine Orb'], ...rows), '1', market, { now: at(90), thieves: true });
+  assert.equal(thieves([1, 'a', 'added', 'Divine Orb', 1]), null);
+  assert.equal(thieves([1, 'a', 'removed', '20× Divine Orb'], [2, 'a', 'added', '20× Divine Orb', 4]), null);
+  assert.equal(thieves([1, 'a', 'modified', '9× Odd Shard', 3]), null);
+  const update = thieves(
+    [1, 'a', 'modified', '15× Divine Orb'], [2, 'a', 'modified', '18× Divine Orb'], [2, 'a', 'added', '50× Exalted Orb', 1],
+    // What was put in first doesn't hide what is taken later.
+    [3, 'b', 'added', '5× Divine Orb', 2], [4, 'b', 'modified', '1× Divine Orb', 2],
+    [5, 'c', 'added', 'Dusk Old Boots', 3], [6, 'd', 'removed', 'Dusk Old Boots', 3],
+    [7, 'e', 'added', 'Doom Ring', 5], [8, 'f', 'removed', 'Doom Ring', 5]);
+  assert.match(update.text, /^\*\*Thief update:\*\*\n/);
+  assert.deepEqual(shown(update), ['**a:** `−2div`', '**b:** `−4div`', '**d:** `−1 unique`', '**f:** `−1 NA`']);
+});
+
+test('the thieves feed waits too, and mentions even the cheapest item', () => {
+  const cheap = { ...market, items: { ...market.items, Scrap: [0.00001, 'Currency', 0] } };
+  const log = read([0, 'z', 'added', '5× Scrap'], [1, 'a', 'modified', '4× Scrap']);
+  assert.equal(nextUpdate(log, '1', cheap, { now: at(60), thieves: true }), null);
+  assert.deepEqual(shown(nextUpdate(log, '1', cheap, { now: at(61), thieves: true })), ['**a:** `−<0.1ex`']);
+  assert.deepEqual(nextUpdate(log, undefined, cheap, { now: at(61), thieves: true }), { id: '2' });
+});
