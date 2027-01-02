@@ -61,7 +61,7 @@ export function nextUpdate(log, lastId, market, { now = Date.now(), minutes = DE
   if (!members.length) return null;
 
   // The brackets around the link stop Discord from adding a preview of the site.
-  let text = `**Guild contributions** since <t:${Math.floor(log[last].time / 1000)}:f> ([website](<${link}>))`;
+  let text = `**Guild update** ([website](<${link}>))`;
   for (const [index, { who, changes }] of members.entries()) {
     const line = `\n**${plainName(who)}:** ${changes.map(change => `\`${change}\``).join(' ')}`;
     const rest = `\n-# and ${members.length - index} more`;

@@ -26,7 +26,7 @@ test('an update waits for the chosen time, an hour by default, and for something
   assert.equal(nextUpdate(log, '1', market, { now: at(16), minutes: 15 }).id, '4');
   const { id, text } = nextUpdate(log, '1', market, { now: at(61), link: 'https://x.test/#view=activity' });
   assert.equal(id, '4');
-  assert.equal(text, `**Guild contributions** since <t:${start / 1000}:f> ([website](<https://x.test/#view=activity>))\n**a:** \`+3div\`\n**b\\_c:** \`−1.5div\``);
+  assert.equal(text, `**Guild update** ([website](<https://x.test/#view=activity>))\n**a:** \`+3div\`\n**b\\_c:** \`−1.5div\``);
 });
 
 test('uniques are counted when their number changed', () => {
