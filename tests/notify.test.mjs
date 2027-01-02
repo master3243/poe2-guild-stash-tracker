@@ -80,7 +80,7 @@ test('the thieves feed only has what was taken and not put back', () => {
     [3, 'b', 'added', '5× Divine Orb', 2], [4, 'b', 'modified', '1× Divine Orb', 2],
     [5, 'c', 'added', 'Dusk Old Boots', 3], [6, 'd', 'removed', 'Dusk Old Boots', 3],
     [7, 'e', 'added', 'Doom Ring', 5], [8, 'f', 'removed', 'Doom Ring', 5]);
-  assert.match(update.text, /^\*\*Thief update:\*\*\n/);
+  assert.match(update.text, /^\*\*Hanin wa:\*\*\n/);
   assert.deepEqual(shown(update), ['**a:** `−2div`', '**b:** `−4div`', '**d:** `−1 unique`', '**f:** `−1 NA`']);
 });
 
