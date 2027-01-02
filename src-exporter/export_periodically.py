@@ -9,11 +9,11 @@ import subprocess
 import sys
 import time
 from ctypes import windll
-from datetime import datetime
+from datetime import datetime, timezone
 
-from sync_guild_stash import ROOT, SYNC_COUNT_PREFIX, SYNC_PINGS_PREFIX, ExportError, ExportResult, exclusive_lock
+from sync_guild_stash import ROOT, SYNC_COUNT_PREFIX, SYNC_PINGS_PREFIX, ExportError, ExportResult, SanityError, exclusive_lock, load_json
 
-# Time since the last change in seconds, and the minutes between syncs until then.
+# Time since the last stash movement in seconds, and the minutes between syncs until then.
 INTERVALS = (
     (2 * 3600, 5),
     (24 * 3600, 30),
@@ -32,6 +32,14 @@ STOP_MESSAGES = {
 
 def next_interval(quiet_seconds):
     return next((minutes for age, minutes in INTERVALS if quiet_seconds < age), MAX_INTERVAL)
+
+
+def quiet_time(config_path):
+    """Seconds since the newest saved movement happened in the game, whenever it was found."""
+    last_date = load_json(config_path)["last_date"]
+    if last_date is None:
+        return math.inf
+    return (datetime.now(timezone.utc) - datetime.fromisoformat(last_date)).total_seconds()
 
 
 def next_delay(minutes):
@@ -161,8 +169,7 @@ def monitor_exports(root):
     output = root / "exported"
     output.mkdir(parents=True, exist_ok=True)
     with exclusive_lock(output / ".periodic.lock", "Periodic export is already running."):
-        last_change = time.monotonic()
-        deadline = last_change
+        deadline = time.monotonic()
         manual = False
         line = ConsoleLine()
         while True:
@@ -196,12 +203,9 @@ def monitor_exports(root):
                 warn(STOP_MESSAGES.get(result, "The export failed. See the console for details, then restart."))
                 return result
 
-            now = time.monotonic()
             updated = result == ExportResult.UPDATED
-            if updated:
-                last_change = now
             if not manual or updated:
-                deadline = now + next_delay(next_interval(now - last_change))
+                deadline = time.monotonic() + next_delay(next_interval(quiet_time(output / "config.json")))
 
             status = "Published" if updated else "No changes"
             remaining = format_delay(deadline - time.monotonic())
@@ -218,7 +222,7 @@ def main():
         return monitor_exports(ROOT)
     except KeyboardInterrupt:
         return 0
-    except (ExportError, OSError) as error:
+    except (ExportError, SanityError, OSError) as error:
         print(f"Periodic export stopped. {error}", file=sys.stderr, flush=True)
         warn(str(error))
         return 1
