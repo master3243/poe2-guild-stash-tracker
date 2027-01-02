@@ -1,6 +1,6 @@
 import {
   bestGemLevel, classWeapons, collection, contributions, createCatalog, gearGroup, marketMoves, gemInfo, gemRequirement, netByName, ownership, parseCopiedItem, parseStash, replay, sessions, suits, tabLayout,
-} from './model.mjs?v=0.6.7';
+} from './model.mjs?v=0.6.8';
 
 const $ = id => document.getElementById(id);
 const DATA_POLL = 60_000;
@@ -434,13 +434,16 @@ function crest(who) {
 }
 const person = who => h('span', { class: 'who', title: who }, crest(who), shortName(who), who === me && ' (you)');
 
-// A row of items that opens in place to show the rest.
-function strip(items, max, opened = false) {
+// A row of items, ending in a square that says how many more there are. It opens
+// the row in place, unless `more` does something else. A single leftover item
+// is shown, as it takes no more room than the square.
+function strip(items, max, more) {
   const box = h('div', { class: 'cells' });
-  const draw = open => box.replaceChildren(...(open ? items : items.slice(0, max)).map(item => cell(item.name, { qty: item.delta, change: true })),
-    items.length > max ? h('button', { type: 'button', class: 'more', 'aria-expanded': String(open), onclick: () => { draw(!open); box.querySelector('.more').focus({ preventScroll: true }); } },
-      open ? 'Show fewer' : `and ${count(items.length - max)} more`) : '');
-  draw(opened);
+  const rest = items.length > max + 1 ? items.length - max : 0;
+  const draw = open => box.replaceChildren(...(open || !rest ? items : items.slice(0, max)).map(item => cell(item.name, { qty: item.delta, change: true })),
+    rest ? h('button', { type: 'button', class: 'rest', 'aria-expanded': String(open), 'aria-label': open ? 'Show fewer items' : `Show ${count(rest)} more items`,
+      onclick: more ?? (() => { draw(!open); box.querySelector('.rest').focus({ preventScroll: true }); }) }, h('b', null, open ? icon('down') : count(rest)), open ? 'fewer' : 'more') : '');
+  draw(false);
   return box;
 }
 
@@ -462,7 +465,7 @@ function bubbles(net, columns = false) {
 function haul(session, { max = 12, opened = false } = {}) {
   const value = ([name, delta]) => Math.abs(app.catalog.value(name, delta));
   const sorted = net => [...net].sort((a, b) => value(b) - value(a));
-  const cells = (net, all) => strip(net.map(([name, delta]) => ({ name, delta })), max, all);
+  const cells = (net, most = max, more) => strip(net.map(([name, delta]) => ({ name, delta })), most, more);
   const items = sorted(session.net);
   const id = `${session.who} ${session.start}`;
   const details = () => h('div', { class: 'extra' },
@@ -482,17 +485,19 @@ function haul(session, { max = 12, opened = false } = {}) {
   const main = h('div', { class: 'extra-slot' });
   const draw = () => {
     arrow.setAttribute('aria-expanded', String(open));
-    main.replaceChildren(items.length ? cells(items, open) : '');
+    main.replaceChildren(items.length ? cells(items, open ? Infinity : max, () => { toggle(); arrow.focus({ preventScroll: true }); }) : '');
     extra.replaceChildren(open ? details() : '');
+  };
+  const toggle = () => {
+    open = !open;
+    if (!opened) openVisits[open ? 'add' : 'delete'](id);
+    draw();
   };
   const tag = h('span', { class: 'new-tag' });
   const card = h('article', { class: 'haul', onclick: event => {
     markRead(session.events);
     // Items, links and the opened details keep their own clicks.
-    if (!arrow.contains(event.target) && event.target.closest('button, a, .extra')) return;
-    open = !open;
-    if (!opened) openVisits[open ? 'add' : 'delete'](id);
-    draw();
+    if (arrow.contains(event.target) || !event.target.closest('button, a, .extra')) toggle();
   } },
     h('div', { class: 'line' },
       h('p', null, person(session.who), tag),
