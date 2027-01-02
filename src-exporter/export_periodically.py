@@ -13,8 +13,8 @@ from datetime import datetime
 
 from sync_guild_stash import ROOT, SYNC_COUNT_PREFIX, SYNC_PINGS_PREFIX, ExportError, ExportResult, exclusive_lock
 
-MIN_INTERVAL = 1
-IDLE_CAPS = (
+# Time since the last change in seconds, and the minutes between syncs until then.
+INTERVALS = (
     (2 * 3600, 5),
     (24 * 3600, 30),
     (7 * 24 * 3600, 6 * 60),
@@ -30,11 +30,8 @@ STOP_MESSAGES = {
 }
 
 
-def next_interval(minutes, updated, quiet_seconds):
-    if updated:
-        return MIN_INTERVAL
-    cap = next((cap for age, cap in IDLE_CAPS if quiet_seconds < age), MAX_INTERVAL)
-    return min(minutes * 2, cap)
+def next_interval(quiet_seconds):
+    return next((minutes for age, minutes in INTERVALS if quiet_seconds < age), MAX_INTERVAL)
 
 
 def next_delay(minutes):
@@ -164,7 +161,6 @@ def monitor_exports(root):
     output = root / "exported"
     output.mkdir(parents=True, exist_ok=True)
     with exclusive_lock(output / ".periodic.lock", "Periodic export is already running."):
-        minutes = MIN_INTERVAL
         last_change = time.monotonic()
         deadline = last_change
         manual = False
@@ -205,8 +201,7 @@ def monitor_exports(root):
             if updated:
                 last_change = now
             if not manual or updated:
-                minutes = next_interval(minutes, updated, now - last_change)
-                deadline = now + next_delay(minutes)
+                deadline = now + next_delay(next_interval(now - last_change))
 
             status = "Published" if updated else "No changes"
             remaining = format_delay(deadline - time.monotonic())
