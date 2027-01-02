@@ -48,6 +48,13 @@ test('an update needs prices and fits in one message', () => {
   assert.equal(text.split('\n').length - 2 + more, 250);
 });
 
-test('amounts use the units of the site', () => {
-  assert.deepEqual([2.34, -12.6, 0.5, -0.004, 0.0001, 0].map(value => amountText(value, 100)), ['+2.3 div', '−13 div', '+50 ex', '−0.4 ex', null, null]);
+test('items without a price are mentioned', () => {
+  const log = read([0, 'z', 'added', 'Doom Ring'], [1, 'a', 'added', 'Divine Orb', 1], [1, 'a', 'added', 'Gloom Ring', 2], [2, 'a', 'added', '3× Odd Shard', 3],
+    [3, 'a', 'removed', 'Doom Ring'], [4, 'b', 'removed', 'Gloom Ring', 2], [5, 'c', 'removed', '3× Odd Shard', 3], [6, 'c', 'added', '3× Odd Shard', 4]);
+  assert.deepEqual(nextUpdate(log, '1', market, at(90)).text.split('\n').slice(1), ['a **+1 div, +4/−1 N/A price**', 'b **−1 N/A price**']);
+});
+
+test('amounts are in divines from a tenth up', () => {
+  assert.deepEqual([2.344, -12.6, 0.5, 0.1, -0.0999, 0.05, -0.004, 0.0001, 0].map(value => amountText(value, 342)),
+    ['+2.34 div', '−12.6 div', '+0.5 div', '+0.1 div', '−34 ex', '+17 ex', '−1.4 ex', null, null]);
 });

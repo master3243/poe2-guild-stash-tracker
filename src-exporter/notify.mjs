@@ -11,16 +11,24 @@ const HOUR = 60 * 60_000;
 const MAX_LENGTH = 2000;
 const webhookPattern = /^https:\/\/(?:(?:ptb|canary)\.)?discord(?:app)?\.com\/api\/(?:v\d+\/)?webhooks\/\d+\/[\w-]+$/;
 
-// The same units as the site: divines from one up, exalted orbs below that.
+// Divines from a tenth up, always with their fraction, and exalted orbs below that.
 export function amountText(divine, exalted) {
   const size = Math.abs(divine);
-  const [value, unit] = size >= 1 ? [size, 'div'] : [size * exalted, 'ex'];
-  if (value < 0.1) return null;
-  return `${divine < 0 ? '−' : '+'}${value.toLocaleString('en-US', { maximumFractionDigits: value < 10 ? 1 : 0 })} ${unit}`;
+  const [value, unit, digits] = size >= 0.1 ? [size, 'div', 2] : [size * exalted, 'ex', size * exalted < 10 ? 1 : 0];
+  if (unit === 'ex' && value < 0.1) return null;
+  return `${divine < 0 ? '−' : '+'}${value.toLocaleString('en-US', { maximumFractionDigits: digits })} ${unit}`;
 }
 
 // How many unique items went in or out.
 const uniquesText = count => (count ? `${count < 0 ? '−' : '+'}${Math.abs(count)} unique${Math.abs(count) === 1 ? '' : 's'}` : null);
+
+// How many items went in and out that the amount leaves out.
+function unpricedText(deltas) {
+  const sum = part => part.reduce((total, delta) => total + Math.abs(delta), 0);
+  const [added, taken] = [sum(deltas.filter(delta => delta > 0)), sum(deltas.filter(delta => delta < 0))];
+  const text = [added && `+${added}`, taken && `−${taken}`].filter(Boolean).join('/');
+  return text && `${text} N/A price`;
+}
 
 const plainName = account => account.replace(/#\d+$/, '').replace(/[\\*_~`|<>[\]()#@:-]/g, '\\$&');
 
@@ -43,9 +51,10 @@ export function nextUpdate(log, lastId, market, now = Date.now()) {
     return {
       who, worth: [...net].reduce((sum, [name, delta]) => sum + catalog.value(name, delta), 0),
       uniques: uniques.reduce((sum, [, delta]) => sum + delta, 0),
+      unpriced: [...net].filter(([name]) => catalog.item(name).price === null).map(([, delta]) => delta),
     };
   }).sort((a, b) => b.worth - a.worth)
-    .map(({ who, worth, uniques }) => [who, [amountText(worth, catalog.exalted), uniquesText(uniques)].filter(Boolean)])
+    .map(({ who, worth, uniques, unpriced }) => [who, [amountText(worth, catalog.exalted), uniquesText(uniques), unpricedText(unpriced)].filter(Boolean)])
     .filter(([, changes]) => changes.length)
     .map(([who, changes]) => `${plainName(who)} **${changes.join(', ')}**`);
   // Moving things around changes nobody's total. It is counted again next time.
