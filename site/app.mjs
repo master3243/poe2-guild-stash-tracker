@@ -1,6 +1,6 @@
 import {
   bestGemLevel, classWeapons, collection, contributions, createCatalog, gearGroup, marketMoves, gemInfo, gemRequirement, netByName, ownership, parseCopiedItem, parseStash, replay, sessions, suits, tabLayout,
-} from './model.mjs?v=0.6.9';
+} from './model.mjs?v=0.6.10';
 
 const $ = id => document.getElementById(id);
 const DATA_POLL = 60_000;
@@ -468,16 +468,15 @@ function haul(session, { max = 12, opened = false } = {}) {
   const cells = (net, most = max, more) => strip(net.map(([name, delta]) => ({ name, delta })), most, more);
   const items = sorted(session.net);
   const id = `${session.who} ${session.start}`;
-  const details = () => h('div', { class: 'extra' },
-    [...session.tabs].map(tab => {
-      const net = sorted(netByName(session.events.filter(event => event.tab === tab)));
-      return h('div', null, h('p', null, h('b', null, tab), net.length ? bubbles(net) : h('span', { class: 'quiet' }, 'nothing added or taken')),
-        session.tabs.size > 1 && net.length > 0 && cells(net));
-    }),
-    h('details', null, h('summary', null, `Every movement (${count(session.events.length)})`),
+  const details = () => [h('div', { class: 'extra' }, [...session.tabs].map(tab => {
+    const net = sorted(netByName(session.events.filter(event => event.tab === tab)));
+    return h('div', null, h('p', null, h('b', null, tab), net.length ? bubbles(net) : h('span', { class: 'quiet' }, 'nothing added or taken')),
+      session.tabs.size > 1 && net.length > 0 && cells(net));
+  })),
+    h('details', { class: 'every' }, h('summary', null, `Every movement (${count(session.events.length)})`),
       h('div', { class: 'scroll' }, h('table', { class: 'rows' }, h('tbody', null, [...session.events].reverse().map(event => h('tr', null,
         h('td', { class: 'quiet' }, clock(event.time)), h('td', null, event.made ? 'made from shards' : event.action), h('td', null, event.tab),
-        h('td', { class: 'r' }, event.known && event.delta !== 0 && moved(event.delta)), h('td', null, h('span', { 'data-item': event.name, 'data-delta': event.delta && String(event.delta) }, event.name)))))))));
+        h('td', { class: 'r' }, event.known && event.delta !== 0 && moved(event.delta)), h('td', null, h('span', { 'data-item': event.name, 'data-delta': event.delta && String(event.delta) }, event.name))))))))];
   const arrow = h('button', { type: 'button', class: 'linkish arrow', 'aria-label': 'Details of this visit' }, icon('down'));
   const extra = h('div', { class: 'extra-slot' });
   let open = opened || openVisits.has(id);
@@ -486,7 +485,7 @@ function haul(session, { max = 12, opened = false } = {}) {
   const draw = () => {
     arrow.setAttribute('aria-expanded', String(open));
     main.replaceChildren(items.length ? cells(items, open ? Infinity : max, () => { toggle(); arrow.focus({ preventScroll: true }); }) : '');
-    extra.replaceChildren(open ? details() : '');
+    extra.replaceChildren(...(open ? details() : []));
   };
   const toggle = () => {
     open = !open;
@@ -497,7 +496,7 @@ function haul(session, { max = 12, opened = false } = {}) {
   const card = h('article', { class: 'haul', onclick: event => {
     markRead(session.events);
     // Items, links and the opened details keep their own clicks.
-    if (arrow.contains(event.target) || !event.target.closest('button, a, .extra')) toggle();
+    if (arrow.contains(event.target) || !event.target.closest('button, a, .extra, .every')) toggle();
   } },
     h('div', { class: 'line' },
       h('p', null, person(session.who), tag),
