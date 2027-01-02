@@ -216,9 +216,12 @@ dialog .body li { display: flex; justify-content: space-between; gap: 1rem; padd
 .bubbles .price { min-width: 5em; } .bubbles .when { display: inline-flex; align-items: center; justify-content: center; gap: 0.35em; min-width: 6.4em; } .when .icon { width: 0.95em; height: 0.95em; } .moved.gap { visibility: hidden; } .moved.when { color: var(--dim); font-weight: 400; }
 .haul .arrow { justify-self: end; display: grid; place-items: center; width: 1.8rem; height: 1.8rem; color: var(--dim); } .arrow .icon { transition: transform 0.2s; } .arrow[aria-expanded=true] .icon { transform: rotate(180deg); }
 @container (max-width: 32rem) { .haul .line { grid-template-columns: minmax(0, 1fr) auto; } .haul .bubbles { grid-area: 2 / 1 / auto / -1; gap: 0.25rem; } .bubbles .moved { min-width: 3.9em; padding-inline: 0.3em; font-size: 0.84em; } .bubbles .price { min-width: 4.8em; } .bubbles .when { min-width: 5.8em; } }
-.extra-slot:empty { display: none; } .extra { display: grid; gap: 0.7rem; padding-top: 0.65rem; border-top: 1px solid var(--line); cursor: auto; } .extra p { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem 0.4rem; } .extra b { margin-right: 0.3rem; } .extra .moved { margin: 0; } .extra p + .cells { margin-top: 0.4rem; }
+.extra-slot:empty { display: none; } /* The same items again by tab: set in and smaller, so they read as parts of the row above. */
+.extra { display: grid; gap: 0.6rem; margin: 0.15rem 0 0.2rem 0.6rem; padding-left: 1rem; border-left: 2px solid var(--line); font-size: 0.92em; cursor: auto; } .extra p { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem 0.4rem; } .extra b { margin-right: 0.3rem; } .extra .moved { margin: 0; } .extra p + .cells { margin-top: 0.4rem; }
 .haul p { overflow-wrap: anywhere; }
 .rest { display: grid; place-content: center; justify-items: center; flex: none; width: 3.1rem; aspect-ratio: 1; min-height: 0; padding: 0; border: 1px solid var(--line); border-radius: 0; background: #d9b36c0d; color: var(--dim); font-size: 0.85rem; line-height: 1; } .rest b { color: var(--gold); font-size: 1.1rem; line-height: 1.1; } .rest:hover { background: #d9b36c26; }
+.haul .extra :is(.cell, .rest) { width: 2.2rem; } .extra .cells { gap: 3px; } .extra .cell .qty:is(.up, .down) { padding: 0 2px; font-size: 0.72rem; } .extra .cell .gemlv { right: 2px; font-size: 0.72rem; } .extra .cell .noart { font-size: 0.55rem; }
+.extra .rest { font-size: 0.68rem; } .extra .rest b { font-size: 0.85rem; }
 .rest[aria-expanded=true] .icon { transform: rotate(180deg); }
 .totals { display: flex; flex-wrap: wrap; gap: 0.75rem 3rem; margin: 0; }
 .totals dt { color: var(--dim); } .totals dd { margin: 0; font-family: var(--caps); font-size: 2.1rem; line-height: 1.15; }
@@ -345,9 +348,9 @@ dialog:has(.update) { width: min(44rem, calc(100vw - 1.5rem)); } dialog .update 
   .well { padding: 0.6rem; }
   .level { grid-template-columns: 1fr 5.5rem; } .level input[type=range] { grid-column: 1 / -1; grid-row: 2; }
   .tiles { grid-template-columns: repeat(auto-fill, minmax(5.4rem, 1fr)); }
-  .haul :is(.cell, .rest) { width: 2.7rem; }
+  .haul :is(.cell, .rest) { width: 2.7rem; } .haul .extra :is(.cell, .rest) { width: 2rem; } .extra { margin-left: 0.3rem; padding-left: 0.7rem; }
   .grid .qty { font-size: 0.72rem; left: 1px; }
   .shelves .tile { width: 5.4rem; }
-  #breakdown .body { padding-inline: 0.5rem; font-size: 0.95rem; } #breakdown :is(th, td) { padding-inline: 0.25rem; } #breakdown .item { gap: 0.45rem; overflow-wrap: anywhere; } #breakdown .cell { width: 2.1rem; } #breakdown .haul :is(.cell, .rest) { width: 2.7rem; }
+  #breakdown .body { padding-inline: 0.5rem; font-size: 0.95rem; } #breakdown :is(th, td) { padding-inline: 0.25rem; } #breakdown .item { gap: 0.45rem; overflow-wrap: anywhere; } #breakdown .cell { width: 2.1rem; } #breakdown .haul :is(.cell, .rest) { width: 2.7rem; } #breakdown .haul .extra :is(.cell, .rest) { width: 2rem; }
   .wide-only, .rows .spark { display: none; }
 }
